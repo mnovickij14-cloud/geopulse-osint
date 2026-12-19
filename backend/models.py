@@ -92,3 +92,32 @@ class BufferRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     center: GeoPoint
     radii_km: list[float] = Field(min_length=1, max_length=6)
+
+
+class ElevationRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mode: Mode = 'demo'
+    start: GeoPoint
+    end: GeoPoint
+    samples: int = Field(default=28, ge=22, le=32)
+    height_a_m: float = Field(default=10, ge=0, le=500, allow_inf_nan=False)
+    height_b_m: float = Field(default=10, ge=0, le=500, allow_inf_nan=False)
+
+
+class PolygonRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mode: Mode = 'demo'
+    coordinates: list = Field(min_length=1, max_length=8)
+    hours: int = Field(default=24, ge=1, le=168)
+
+
+class GISImportRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    format: Literal['geojson', 'kml']
+    content: str = Field(min_length=1, max_length=1_000_000)
+
+
+class GISExportRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    format: Literal['geojson', 'kml'] = 'geojson'
+    feature_collection: dict

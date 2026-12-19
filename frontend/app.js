@@ -78,7 +78,7 @@ function initMap() {
     iconCreateFunction: c => L.divIcon({html: String(c.getChildCount()), className: "marker-cluster", iconSize: [34, 34]})}) : L.layerGroup();
   markers.addTo(map); measureLayer = L.layerGroup().addTo(map); bufferLayer = L.layerGroup().addTo(map);
   map.on("mousemove", trackCoordinates);
-  map.on("click", e => { if (state.ruler) addMeasurePoint(e.latlng); else if (state.buffer) addBuffer(e.latlng); });
+  map.on("click", e => { if (v3.drawing) addPolygonPoint(e.latlng); else if (state.ruler) addMeasurePoint(e.latlng); else if (state.buffer) addBuffer(e.latlng); });
   new ResizeObserver(() => map.invalidateSize()).observe($("#map"));
 }
 function trackCoordinates(e) {
@@ -104,7 +104,7 @@ function popup(event) {
     el("p", "", event.summary));
   if (hasCoordinates(event)) node.append(el("div", "popup-meta", `WGS84 ${event.lat.toFixed(6)}, ${event.lon.toFixed(6)}`),
     el("div", "popup-meta", `MGRS ${event.mgrs_coords || "—"}`));
-  node.append(qualityBadges(event), el("p", "popup-note", geoNote(event)), el("p", "popup-note", event.source_note || "Джерело незалежно не перевірено."),
+  node.append(correlationBadge(event), qualityBadges(event), el("p", "popup-note", geoNote(event)), el("p", "popup-note", event.source_note || "Джерело незалежно не перевірено."),
     sourceLink(event.source_url, `${event.source_name} ↗`));
   return node;
 }
@@ -162,7 +162,7 @@ function drawFeed() {
     const source = el("div", "card-source");
     source.append(el("span", "", event.is_demo ? "DEMO / синтетичний запис" : event.source_name), sourceLink(event.source_url, "Джерело ↗"));
     card.append(top, location, el("p", "card-summary", event.summary),
-      el("div", "card-coordinates", event.mgrs_coords ? `⌖ ${event.mgrs_coords}` : "⌖ Координати не встановлені"), qualityBadges(event), source);
+      el("div", "card-coordinates", event.mgrs_coords ? `⌖ ${event.mgrs_coords}` : "⌖ Координати не встановлені"), qualityBadges(event), correlationBadge(event), source);
     card.addEventListener("click", () => selectEvent(event));
     card.addEventListener("keydown", e => { if (e.target === card && ["Enter", " "].includes(e.key)) { e.preventDefault(); selectEvent(event); } });
     fragment.append(card);
@@ -172,6 +172,7 @@ function drawFeed() {
 function render() {
   const since = Date.now() - state.hours * 3600000, search = state.search.toLocaleLowerCase("uk-UA");
   state.filtered = state.events.filter(e => (!state.type || e.event_type === state.type)
+    && (!v3.fence || !v3.fenceEnabled || v3.fenceIds.has(e.id))
     && (!state.category || categoryFor(e).key === state.category)
     && (!state.severity || e.severity === state.severity)
     && new Date(e.published_at || e.created_at).getTime() >= since
@@ -190,14 +191,14 @@ function render() {
   $("#time-metric").textContent = `за ${state.hours} ${state.hours === 1 ? "годину" : state.hours === 24 ? "години" : "годин"}`;
   $("#feed-count").textContent = count;
   $("#map-hint").hidden = state.events.length > 0 || state.mode === "live";
-  drawFeed(); drawMarkers();
+  drawFeed(); drawMarkers(); drawHeatmap();
 }
 async function loadEvents() {
   const version = ++loadVersion, mode = state.mode;
   try {
-    const result = await api(`/api/events?mode=${mode}&hours=24&limit=1000`);
+    const result = await api(`/api/events?mode=${mode}&hours=48&limit=1000`);
     if (version !== loadVersion || mode !== state.mode) return;
-    state.events = result.events; render();
+    state.events = result.events; render(); refreshSpatialContext();
     $("#last-updated").textContent = `Оновлення: ${utcTime(result.generated_at)} UTC`;
     if (result.possibly_truncated) toast("Показано до 1000 останніх повідомлень. Показники стосуються цієї вибірки.");
   } catch (error) { if (version === loadVersion) toast(error.message || "Не вдалося отримати події.", true); }
@@ -205,6 +206,7 @@ async function loadEvents() {
 async function setMode(mode) {
   if (state.scanning || mode === state.mode) return;
   if (mode === "live" && !state.liveAvailable) { toast("LIVE не налаштований. Публічне DEMO працює без API-ключа."); return; }
+  resetV3Mode();
   map?.stop(); map?.closePopup();
   state.mode = mode; state.events = []; state.selected = null; state.highlighted.clear(); $("#ask-result").replaceChildren(); $("#brief-content").textContent="";
   $$("[data-mode]").forEach(b => b.classList.toggle("selected", b.dataset.mode === mode));
@@ -273,13 +275,15 @@ function fitMap() {
   else map.setView([48.65, 31.6], 6);
 }
 function toggleRuler(force) {
+  stopPolygonDrawing();
   ++measureVersion;
   if (state.buffer) toggleBuffer(false);
   state.ruler = typeof force === "boolean" ? force : !state.ruler;
   $("#ruler-button").setAttribute("aria-pressed", String(state.ruler));
   $("#ruler-hint").hidden = !state.ruler;
+  if(state.ruler) $("#ruler-hint").textContent="Оберіть дві точки на карті · Esc — завершити";
   if (map) map.getContainer().style.cursor = state.ruler ? "crosshair" : "";
-  if (!state.ruler) { measurePoints = []; measureLayer?.clearLayers(); }
+  if (!state.ruler) { measurePoints = []; measureLayer?.clearLayers(); clearElevation(); }
 }
 let measureVersion=0;
 async function addMeasurePoint(point) {
@@ -294,20 +298,11 @@ async function addMeasurePoint(point) {
     const result=await api("/api/measure",{points:measurePoints.map(p=>({lat:p.lat,lon:p.lng}))});
     if (version!==measureVersion || !state.ruler) return;
     const last=result.segments.at(-1), azimuth=last.initial_azimuth_deg;
+    requestElevation();
     $("#ruler-hint").textContent=`WGS84 · Разом ${result.distance_km.toFixed(3)} км / ${result.distance_m.toFixed(1)} м · Останній сегмент: ${azimuth===null?"азимут не визначений":azimuth.toFixed(2)+"° істинний початковий азимут"} · ${measurePoints.length} точок · Клік — продовжити · Esc — очистити`;
   } catch(error) { if(version===measureVersion) toast(error.message,true); }
 }
-function exportGeoJSON() {
-  const features = state.filtered.filter(hasCoordinates).map(e => ({type: "Feature", geometry: {type: "Point", coordinates: [e.lon, e.lat]},
-    properties: {id: e.id, summary: e.summary, event_type: e.event_type, severity: e.severity,
-      location_name: e.location_name, mgrs: e.mgrs_coords, published_at: e.published_at, source_url: e.source_url,
-      is_demo: Boolean(e.is_demo), geo_accuracy: e.geo_accuracy, coordinate_resolution_m: e.coordinate_resolution_m, source_confidence:e.source_confidence, category:categoryFor(e).key, geocode_status:e.geocode_status}}));
-  if (!features.length) { toast("У вибірці немає подій із координатами."); return; }
-  const blob = new Blob([JSON.stringify({type: "FeatureCollection", features}, null, 2)], {type: "application/geo+json"});
-  const url = URL.createObjectURL(blob), a = document.createElement("a");
-  a.href = url; a.download = `geopulse-${state.mode}-${new Date().toISOString().slice(0, 10)}.geojson`;
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+function exportGeoJSON() { openDialog("#gis-export-dialog"); }
 const CATEGORIES = {
   transport:{key:"transport",label:"ЛОГІСТИКА / ТРАНСПОРТ",symbol:"⇢",color:"#c4a7f2",path:'<path d="M3 6h12v10H3zM15 10h4l3 4v2h-7M6 6v5h6V6"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'},
   infrastructure:{key:"infrastructure",label:"ЕНЕРГЕТИКА / ІНФРАСТРУКТУРА",symbol:"ϟ",color:"#8fc3f5",path:'<path d="M13 2 5 13h6l-1 9 9-13h-6z"/>'},
@@ -337,9 +332,10 @@ function geoNote(event) {
   return `Явно наведені координати; ${event.coordinate_format || "WGS84"}. Роздільність запису ≈ ${event.coordinate_resolution_m?.toFixed(2) || "невідома"} м; фактична точність та зв’язок із подією не підтверджені.`;
 }
 function toggleBuffer(force) {
+  stopPolygonDrawing();
   ++bufferVersion;
   state.buffer=typeof force==="boolean"?force:!state.buffer;
-  if(state.buffer && state.ruler) { state.ruler=false; ++measureVersion; measurePoints=[]; measureLayer?.clearLayers(); $("#ruler-hint").hidden=true; $("#ruler-button").setAttribute("aria-pressed","false"); }
+  if(state.buffer && state.ruler) { state.ruler=false; ++measureVersion; measurePoints=[]; measureLayer?.clearLayers(); clearElevation(); $("#ruler-hint").hidden=true; $("#ruler-button").setAttribute("aria-pressed","false"); }
   $("#buffer-controls").hidden=!state.buffer;
   $("#buffer-button").setAttribute("aria-pressed",String(state.buffer));
   if(map) map.getContainer().style.cursor=state.buffer||state.ruler?"crosshair":"";
@@ -355,6 +351,7 @@ async function addBuffer(point) {
   try {
     const data=await api("/api/buffer",{center:{lat:point.lat,lon:point.lng},radii_km:radii});
     if(version!==bufferVersion || !state.buffer) return;
+    v3.bufferFeatures=data.features;
     bufferLayer.clearLayers();
     L.geoJSON(data,{style:{color:"#91c9f7",weight:1.5,fillOpacity:.035,dashArray:"6,5"},onEachFeature:(feature,layer)=>layer.bindTooltip(`${feature.properties.radius_km} км · геометричний буфер WGS84`)}).addTo(bufferLayer);
     L.circleMarker(point,{radius:4,color:"#91c9f7",fillOpacity:1}).addTo(bufferLayer);
@@ -362,7 +359,7 @@ async function addBuffer(point) {
   }catch(error){ if(version===bufferVersion) {$("#buffer-result").textContent="Не вдалося побудувати зону.";toast(error.message,true);} }
 }
 $("#buffer-button").addEventListener("click",()=>map?toggleBuffer():toast("Карта недоступна.",true));
-$("#clear-buffers").addEventListener("click",()=>{++bufferVersion;bufferLayer?.clearLayers();$("#buffer-result").textContent="Зони очищено.";});
+$("#clear-buffers").addEventListener("click",()=>{++bufferVersion;v3.bufferFeatures=[];bufferLayer?.clearLayers();$("#buffer-result").textContent="Зони очищено.";});
 $("#buffer-controls").addEventListener("submit",e=>e.preventDefault());
 $("#category").addEventListener("change",e=>{state.category=e.target.value;render();});
 $("#marker-style").addEventListener("change",e=>{state.markerStyle=e.target.value;drawMarkers();});
@@ -465,7 +462,7 @@ $("#token-form").addEventListener("submit", e => {
   $("#settings-dialog").close(); toast("Токен застосовано для поточної вкладки.");
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { toggleRuler(false); toggleBuffer(false); }
+  if (e.key === "Escape") { stopPolygonDrawing(); toggleRuler(false); toggleBuffer(false); }
   if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !$$("dialog").some(d => d.open)) { e.preventDefault(); $("#search").focus(); }
 });
 function updateClock() { $("#clock").textContent = `${new Date().toLocaleTimeString("uk-UA", {timeZone: "UTC"})} UTC`; }
@@ -481,4 +478,4 @@ async function loadCapabilities() {
 updateClock(); setInterval(updateClock, 1000);
 // Reapply time filters as events age; no implicit scraping or paid calls.
 setInterval(render, 60000);
-initMap(); render(); loadEvents(); loadCapabilities();
+initMap(); initGIS(); render(); loadEvents(); loadCapabilities();
