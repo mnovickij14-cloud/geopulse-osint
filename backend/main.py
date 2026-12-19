@@ -1,4 +1,5 @@
 import asyncio
+import json
 import hmac
 import logging
 import time
@@ -11,10 +12,10 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai_analyzer, config, demo, scraper, ingestion, analytics, spatial
+from . import ai_analyzer, config, demo, scraper, ingestion, analytics, spatial, geometry, elevation, gis_io, correlations
 from .database import Database
 from .geocoder import Geocoder, to_mgrs
-from .models import BriefRequest, EventType, Mode, ScanRequest, Severity, IngestRequest, AskRequest, MeasureRequest, BufferRequest
+from .models import BriefRequest, EventType, Mode, ScanRequest, Severity, IngestRequest, AskRequest, MeasureRequest, BufferRequest, ElevationRequest, PolygonRequest, GISImportRequest, GISExportRequest
 
 log = logging.getLogger("geopulse")
 db = Database(config.DB_PATH)
@@ -32,14 +33,14 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoPulse OSINT", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="GeoPulse OSINT", version="3.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="static")
 
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
-    if request.url.path in {'/api/ingest', '/api/ask', '/api/measure', '/api/buffer'}:
-        limit = 5_700_000 if request.url.path == '/api/ingest' else 32_000
+    if request.url.path in {'/api/ingest', '/api/ask', '/api/measure', '/api/buffer', '/api/elevation', '/api/polygon', '/api/gis/import', '/api/gis/export'}:
+        limit = 5_700_000 if request.url.path == '/api/ingest' else 1_200_000 if request.url.path.startswith('/api/gis/') else 64_000
         size = 0
         chunks = []
         async for chunk in request.stream():
@@ -90,7 +91,7 @@ def index():
 
 @app.get("/api/status")
 def status():
-    return {"app": "GeoPulse OSINT", "version": "2.0.0", "ai_configured": bool(config.API_KEY),
+    return {"app": "GeoPulse OSINT", "version": "3.0.0", "ai_configured": bool(config.API_KEY),
             "public_demo": config.PUBLIC_DEMO,
             "live_enabled": bool(config.API_KEY) and (not config.PUBLIC_DEMO or bool(config.APP_TOKEN)),
             "model": config.MODEL, "token_required": bool(config.APP_TOKEN), "sources": source_status,
@@ -290,3 +291,61 @@ def buffer_zone(body: BufferRequest, authorization: Annotated[str | None, Depend
         return spatial.buffers(body.center,body.radii_km)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None
+
+
+@app.post('/api/elevation')
+async def elevation_profile(body: ElevationRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    # Real elevation queries are free of Claude calls, but public DEMO cannot
+    # be used as an unauthenticated proxy for a third-party service.
+    if body.mode == 'live':
+        if config.PUBLIC_DEMO and not config.APP_TOKEN:
+            raise HTTPException(403, 'Реальні висоти у публічному DEMO вимкнено без APP_TOKEN.')
+        if config.APP_TOKEN and not hmac.compare_digest((authorization or '').encode(), f'Bearer {config.APP_TOKEN}'.encode()):
+            raise HTTPException(401, 'Потрібен APP_TOKEN для запиту реальних висот.')
+    try:
+        return await elevation.profile(body,db)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+
+
+@app.post('/api/polygon')
+async def polygon_selection(body: PolygonRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    try:
+        result=await asyncio.to_thread(geometry.polygon_metrics,body.coordinates)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    if body.mode=='demo':await asyncio.to_thread(demo.ensure_fresh,db)
+    rows=await asyncio.to_thread(db.events,mode=body.mode,hours=body.hours,limit=1000)
+    ids=[row['id'] for row in rows if row['lat'] is not None and row['lon'] is not None and geometry.contains(result['geometry']['coordinates'],[row['lon'],row['lat']])]
+    return {**result,'event_ids':ids,'mode':body.mode,'possibly_truncated':len(rows)==1000}
+
+
+@app.get('/api/correlations')
+async def nearby_events(mode: Mode='demo'):
+    if mode=='demo':await asyncio.to_thread(demo.ensure_fresh,db)
+    rows=await asyncio.to_thread(db.events,mode=mode,hours=48,limit=1000)
+    result=await asyncio.to_thread(correlations.correlate,rows)
+    return {**result,'mode':mode,'possibly_truncated':len(rows)==1000,
+            'generated_at':datetime.now(timezone.utc).isoformat()}
+
+
+@app.post('/api/gis/import')
+async def import_gis(body: GISImportRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    try:
+        data=await asyncio.to_thread(gis_io.import_file,body.format,body.content)
+    except (ValueError,RecursionError) as exc:
+        raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else 'Занадто вкладена геометрія.') from None
+    return {'feature_collection':data,'feature_count':len(data['features']),'saved':False,
+            'notice':'Імпортований шар не верифіковано. Він не додає подій у SQLite та не бере участі в AI/тепловій карті.'}
+
+
+@app.post('/api/gis/export')
+async def export_gis(body: GISExportRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    try:
+        data=await asyncio.to_thread(gis_io.normalize,body.feature_collection)
+        content=await asyncio.to_thread(gis_io.export_kml,data) if body.format=='kml' else json.dumps(data,ensure_ascii=False,allow_nan=False)
+    except (ValueError,RecursionError) as exc:
+        raise HTTPException(422,str(exc) if isinstance(exc,ValueError) else 'Занадто вкладена геометрія.') from None
+    return {'content':content,'format':body.format,
+            'media_type':'application/vnd.google-earth.kml+xml' if body.format=='kml' else 'application/geo+json',
+            'feature_count':len(data['features'])}
