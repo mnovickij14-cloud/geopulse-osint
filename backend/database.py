@@ -1,6 +1,8 @@
 """Short-lived connections, UTC timestamps and parameterized SQLite queries."""
 import hashlib
 import json
+import secrets
+import time
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -54,6 +56,54 @@ class Database:
                 );
             """)
 
+        self.migrate_v2()
+
+    def migrate_v2(self):
+        """Additive and idempotent: preserve IDs, legacy types and existing records."""
+        columns = {
+            "category": "TEXT NOT NULL DEFAULT 'monitoring'",
+            "source_confidence": "TEXT NOT NULL DEFAULT 'approximate'",
+            "source_note": "TEXT NOT NULL DEFAULT 'Незалежна перевірка відсутня.'",
+            "geo_accuracy": "TEXT NOT NULL DEFAULT 'approximate'",
+            "coordinate_resolution_m": "REAL", "coordinate_format": "TEXT",
+        }
+        with self.connect() as conn:
+            existing = {r['name'] for r in conn.execute('PRAGMA table_info(events)')}
+            for name, declaration in columns.items():
+                if name not in existing:
+                    conn.execute(f'ALTER TABLE events ADD COLUMN {name} {declaration}')
+            conn.execute("UPDATE events SET category=CASE event_type WHEN 'movement' THEN 'transport' WHEN 'infrastructure' THEN 'infrastructure' WHEN 'air_alert' THEN 'emergency' WHEN 'explosion' THEN 'emergency' ELSE 'monitoring' END WHERE category='monitoring' AND event_type!='info'")
+            conn.execute("""CREATE TABLE IF NOT EXISTS ingest_previews (
+                token_hash TEXT PRIMARY KEY, mode TEXT NOT NULL, payload TEXT NOT NULL,
+                expires_at REAL NOT NULL, event_id INTEGER REFERENCES events(id))""")
+
+    def preview(self, mode, event):
+        token = secrets.token_urlsafe(32)
+        with self.connect() as conn:
+            conn.execute('DELETE FROM ingest_previews WHERE expires_at < ?', (time.time(),))
+            if conn.execute('SELECT COUNT(*) FROM ingest_previews').fetchone()[0] >= 200:
+                raise ValueError('Забагато попередніх переглядів. Спробуйте через 15 хвилин.')
+            conn.execute('INSERT INTO ingest_previews VALUES (?,?,?,?,NULL)',
+                         (hashlib.sha256(token.encode()).hexdigest(), mode, json.dumps(event, ensure_ascii=False), time.time()+900))
+        return token
+
+    def confirm_preview(self, token, mode):
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            draft = conn.execute('SELECT * FROM ingest_previews WHERE token_hash=? AND mode=?', (hashlib.sha256(token.encode()).hexdigest(),mode)).fetchone()
+            if not draft or draft['expires_at'] < time.time():
+                raise ValueError('Preview відсутній або минуло 15 хвилин. Повторіть аналіз.')
+            if draft['event_id']:
+                row = conn.execute('SELECT * FROM events WHERE id=?', (draft['event_id'],)).fetchone()
+                return dict(row), False
+            event = json.loads(draft['payload'])
+            event.setdefault('created_at', utcnow())
+            names = list(event)
+            cursor = conn.execute(f"INSERT OR IGNORE INTO events (raw_hash,{','.join(names)}) VALUES ({','.join('?' for _ in range(len(names)+1))})", [text_hash(event['raw_text'])]+list(event.values()))
+            row = conn.execute('SELECT * FROM events WHERE raw_hash=? AND is_demo=?', (text_hash(event['raw_text']),int(mode=='demo'))).fetchone()
+            conn.execute('UPDATE ingest_previews SET event_id=?,payload=? WHERE token_hash=?', (row['id'],'{}',hashlib.sha256(token.encode()).hexdigest()))
+            return dict(row), cursor.rowcount==1
+
     def seen(self, raw_text: str) -> bool:
         digest = text_hash(raw_text)
         with self.connect() as conn:
@@ -67,11 +117,16 @@ class Database:
     def save(self, event: dict) -> bool:
         fields = ["source_name", "raw_text", "summary", "event_type", "severity",
                   "location_name", "region_name", "lat", "lon", "mgrs_coords", "source_url",
-                  "published_at", "created_at", "is_demo", "geocode_status"]
+                  "published_at", "created_at", "is_demo", "geocode_status", "category",
+                  "source_confidence", "source_note", "geo_accuracy", "coordinate_resolution_m", "coordinate_format"]
         values = dict(event)
         values.setdefault("created_at", utcnow())
         values.setdefault("is_demo", 0)
         values.setdefault("geocode_status", "unresolved")
+        values.setdefault("category", {"movement":"transport","infrastructure":"infrastructure","air_alert":"emergency","explosion":"emergency"}.get(values.get("event_type"), "monitoring"))
+        values.setdefault("source_confidence", "approximate")
+        values.setdefault("source_note", "Незалежна перевірка відсутня.")
+        values.setdefault("geo_accuracy", "approximate")
         with self.connect() as conn:
             cursor = conn.execute(
                 f"INSERT OR IGNORE INTO events (raw_hash,{','.join(fields)}) VALUES ({','.join('?' for _ in range(len(fields)+1))})",
