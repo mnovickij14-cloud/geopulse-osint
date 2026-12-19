@@ -1,0 +1,196 @@
+import asyncio
+import hmac
+import logging
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import ai_analyzer, config, demo, scraper
+from .database import Database
+from .geocoder import Geocoder, to_mgrs
+from .models import BriefRequest, EventType, Mode, ScanRequest, Severity
+
+log = logging.getLogger("geopulse")
+db = Database(config.DB_PATH)
+geocoder = Geocoder(db)
+scan_lock, brief_lock = asyncio.Lock(), asyncio.Lock()
+last_scan = float("-inf")
+last_brief = float("-inf")
+source_status = [{**s, "status": "not_scanned", "count": 0} for s in scraper.SOURCES]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.initialize()
+    await asyncio.to_thread(demo.seed, db, refresh=True)
+    yield
+
+
+app = FastAPI(title="GeoPulse OSINT", version="0.2.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="static")
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-Frame-Options"] = "DENY"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def authorize(request: Request, authorization: Annotated[str | None, Header()] = None):
+    # Block cross-origin browser writes even on localhost. APP_TOKEN protects paid calls remotely.
+    origin = request.headers.get("origin")
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+            # Render terminates HTTPS before forwarding to Uvicorn over HTTP.
+            # Validate the browser's host without relying on untrusted proxy headers.
+            valid = parsed.scheme in {"http", "https"} and parsed.netloc.casefold() == request.url.netloc.casefold()
+        except ValueError:
+            valid = False
+        if not valid:
+            raise HTTPException(403, "Cross-origin requests are not allowed")
+    return authorization
+
+
+def authorize_live(authorization: str | None):
+    # Fail closed on public hosting even if an API key was added by mistake.
+    if config.PUBLIC_DEMO and not config.APP_TOKEN:
+        raise HTTPException(403, "LIVE у публічному демо вимкнено. Адміністратор має налаштувати APP_TOKEN.")
+    if config.APP_TOKEN and not hmac.compare_digest((authorization or "").encode(), f"Bearer {config.APP_TOKEN}".encode()):
+        raise HTTPException(401, "Введіть APP_TOKEN у налаштуваннях доступу.")
+    if not config.API_KEY:
+        raise HTTPException(503, "Додайте ANTHROPIC_API_KEY у змінні середовища. DEMO працює без ключа.")
+
+
+@app.get("/")
+def index():
+    return FileResponse(config.ROOT / "frontend" / "index.html")
+
+
+@app.get("/api/status")
+def status():
+    return {"app": "GeoPulse OSINT", "version": "0.2.0", "ai_configured": bool(config.API_KEY),
+            "public_demo": config.PUBLIC_DEMO,
+            "live_enabled": bool(config.API_KEY) and (not config.PUBLIC_DEMO or bool(config.APP_TOKEN)),
+            "model": config.MODEL, "token_required": bool(config.APP_TOKEN), "sources": source_status,
+            "geocoding": "Area centroids, cached Nominatim; not exact incident locations"}
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/events")
+def events(mode: Mode = "demo", event_type: EventType | None = None, severity: Severity | None = None,
+           hours: Annotated[int, Query(ge=1, le=168)] = 24,
+           search: Annotated[str, Query(max_length=120)] = "", limit: Annotated[int, Query(ge=1, le=1000)] = 500):
+    if mode == "demo":
+        demo.ensure_fresh(db)
+    rows = db.events(mode, event_type, severity, hours, search, limit)
+    return {"events": rows, "mode": mode, "count": len(rows), "limit": limit,
+            "possibly_truncated": len(rows) == limit, "generated_at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.post("/api/scan")
+async def scan(body: ScanRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    global last_scan, source_status
+    if body.mode == "live":
+        authorize_live(authorization)
+    if scan_lock.locked():
+        raise HTTPException(409, "Сканування вже триває.")
+    async with scan_lock:
+        if body.mode == "demo":
+            added = await asyncio.to_thread(demo.seed, db, refresh=True)
+            return {"mode": "demo", "added": added, "duplicates": len(demo.FIXTURES)-added,
+                    "analyzed": 0, "unlocated": 1, "sources": [], "errors": []}
+        wait = config.COOLDOWN - (time.monotonic() - last_scan)
+        if wait > 0:
+            raise HTTPException(429, f"Наступне сканування через {int(wait)+1} с.", headers={"Retry-After": str(int(wait)+1)})
+        last_scan = time.monotonic()
+        posts, source_status = await scraper.collect()
+        stats = {"mode": "live", "added": 0, "analyzed": 0, "duplicates": 0, "irrelevant": 0,
+                 "unlocated": 0, "stale": 0, "sources": source_status, "errors": []}
+        if not posts:
+            raise HTTPException(502, "Джерела не повернули повідомлень. Перевірте їхній статус або скористайтеся DEMO.")
+        for post in posts:
+            if db.seen(post["raw_text"]):
+                stats["duplicates"] += 1
+                continue
+            if post["published_at"] and datetime.fromisoformat(post["published_at"]) < datetime.now(timezone.utc)-timedelta(hours=24):
+                stats["stale"] += 1
+                continue
+            if stats["analyzed"] >= config.MAX_POSTS:
+                break
+            try:
+                analysis = await ai_analyzer.analyze(post["raw_text"])
+                stats["analyzed"] += 1
+                if not analysis.is_relevant:
+                    db.mark_processed(post["raw_text"])
+                    stats["irrelevant"] += 1
+                    continue
+                geo = None
+                try:
+                    geo = await asyncio.to_thread(geocoder.resolve, analysis.location_name)
+                except Exception:
+                    log.warning("Geocoder unavailable for source %s", post["source_name"])
+                    if "Геокодер недоступний; частину подій збережено без координат." not in stats["errors"]:
+                        stats["errors"].append("Геокодер недоступний; частину подій збережено без координат.")
+                event = {**post, **analysis.model_dump(exclude={"is_relevant"}), "is_demo": 0,
+                         "geocode_status": "unresolved"}
+                if geo:
+                    event.update(geo)
+                else:
+                    stats["unlocated"] += 1
+                stats["added"] += int(db.save(event))
+            except ai_analyzer.AIError as exc:
+                stats["errors"].append(str(exc))
+                break  # No automatic substitution with mock data or repeated paid failures.
+        if stats["errors"] and not stats["analyzed"]:
+            raise HTTPException(502, stats["errors"][0])
+        return stats
+
+
+@app.post("/api/brief")
+async def brief(body: BriefRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    global last_brief
+    if body.mode == "live":
+        authorize_live(authorization)
+    if brief_lock.locked():
+        raise HTTPException(409, "Зведення вже готується.")
+    async with brief_lock:
+        if body.mode == "demo":
+            await asyncio.to_thread(demo.ensure_fresh, db)
+        rows = db.events(mode=body.mode, hours=body.hours, limit=15)
+        if not rows:
+            raise HTTPException(404, "За обраний період немає подій. Спочатку запустіть сканування.")
+        if body.mode == "demo":
+            text = demo.brief(rows)
+        else:
+            if time.monotonic() - last_brief < 30:
+                raise HTTPException(429, "Зачекайте 30 секунд між AI-зведеннями.")
+            last_brief = time.monotonic()
+            try:
+                text = await ai_analyzer.generate_brief(rows)
+            except ai_analyzer.AIError as exc:
+                raise HTTPException(502, str(exc)) from None
+        return {"brief": text, "mode": body.mode, "event_count": len(rows), "hours": body.hours,
+                "event_ids": [e["id"] for e in rows], "model": config.MODEL if body.mode == "live" else None,
+                "generated_at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/api/coordinates")
+def coordinates(lat: Annotated[float, Query(ge=-80, le=84, allow_inf_nan=False)],
+                lon: Annotated[float, Query(ge=-180, le=180, allow_inf_nan=False)]):
+    return {"lat": lat, "lon": lon, "mgrs": to_mgrs(lat, lon, precision=5)}
