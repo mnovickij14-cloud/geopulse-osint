@@ -8,13 +8,13 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai_analyzer, config, demo, scraper
+from . import ai_analyzer, config, demo, scraper, ingestion, analytics, spatial
 from .database import Database
 from .geocoder import Geocoder, to_mgrs
-from .models import BriefRequest, EventType, Mode, ScanRequest, Severity
+from .models import BriefRequest, EventType, Mode, ScanRequest, Severity, IngestRequest, AskRequest, MeasureRequest, BufferRequest
 
 log = logging.getLogger("geopulse")
 db = Database(config.DB_PATH)
@@ -32,12 +32,22 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoPulse OSINT", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="GeoPulse OSINT", version="2.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="static")
 
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
+    if request.url.path in {'/api/ingest', '/api/ask', '/api/measure', '/api/buffer'}:
+        limit = 5_700_000 if request.url.path == '/api/ingest' else 32_000
+        size = 0
+        chunks = []
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                return JSONResponse({'detail':'Перевищено максимальний розмір запиту.'}, status_code=413)
+            chunks.append(chunk)
+        request._body = b''.join(chunks)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -80,7 +90,7 @@ def index():
 
 @app.get("/api/status")
 def status():
-    return {"app": "GeoPulse OSINT", "version": "0.2.0", "ai_configured": bool(config.API_KEY),
+    return {"app": "GeoPulse OSINT", "version": "2.0.0", "ai_configured": bool(config.API_KEY),
             "public_demo": config.PUBLIC_DEMO,
             "live_enabled": bool(config.API_KEY) and (not config.PUBLIC_DEMO or bool(config.APP_TOKEN)),
             "model": config.MODEL, "token_required": bool(config.APP_TOKEN), "sources": source_status,
@@ -147,7 +157,7 @@ async def scan(body: ScanRequest, authorization: Annotated[str | None, Depends(a
                     log.warning("Geocoder unavailable for source %s", post["source_name"])
                     if "Геокодер недоступний; частину подій збережено без координат." not in stats["errors"]:
                         stats["errors"].append("Геокодер недоступний; частину подій збережено без координат.")
-                event = {**post, **analysis.model_dump(exclude={"is_relevant"}), "is_demo": 0,
+                event = {**post, **analysis.model_dump(exclude={"is_relevant"}, exclude_none=True), "is_demo": 0,
                          "geocode_status": "unresolved"}
                 if geo:
                     event.update(geo)
@@ -194,3 +204,89 @@ async def brief(body: BriefRequest, authorization: Annotated[str | None, Depends
 def coordinates(lat: Annotated[float, Query(ge=-80, le=84, allow_inf_nan=False)],
                 lon: Annotated[float, Query(ge=-180, le=180, allow_inf_nan=False)]):
     return {"lat": lat, "lon": lon, "mgrs": to_mgrs(lat, lon, precision=5)}
+
+
+@app.post('/api/ingest')
+async def ingest(body: IngestRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    if body.mode=='live':
+        authorize_live(authorization)
+    if body.action=='confirm':
+        if not body.preview_token or body.text or body.image_base64:
+            raise HTTPException(422,'Підтвердження потребує лише mode, action і preview_token.')
+        try:
+            event,added=await asyncio.to_thread(db.confirm_preview,body.preview_token,body.mode)
+        except ValueError as exc:
+            raise HTTPException(404,str(exc)) from None
+        return {'status':'confirmed','mode':body.mode,'added':added,'event':event}
+    if body.preview_token:
+        raise HTTPException(422,'Для нового Preview не передавайте старий токен.')
+    async with paid_operation(body.mode, 'ingest'):
+        try:
+            event,warnings=await ingestion.preview(body,geocoder)
+            token=await asyncio.to_thread(db.preview,body.mode,event)
+        except ai_analyzer.AIError as exc:
+            raise HTTPException(502,str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from None
+    return {'status':'preview','mode':body.mode,'preview_token':token,'expires_in_seconds':900,
+            'event':event,'warnings':warnings,'saved':False}
+
+
+@app.post('/api/ask')
+async def ask(body: AskRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    if not body.question.strip():
+        raise HTTPException(422,'Питання не може бути порожнім.')
+    if body.mode=='live':
+        authorize_live(authorization)
+    else:
+        await asyncio.to_thread(demo.ensure_fresh,db)
+    async with paid_operation(body.mode,'ask'):
+        # One bounded snapshot, no AI-generated SQL and no mode mixing.
+        rows=await asyncio.to_thread(db.events,mode=body.mode,hours=body.hours,limit=250)
+        selected,matched=analytics.retrieve(rows,body.question)
+        stats=analytics.statistics(rows)
+        if not selected:
+            return {'mode':body.mode,'answer':'За обраний період немає записів.','findings':[],
+                    'uncertainty':'Даних недостатньо.','references':[],'event_ids':[],
+                    'statistics':stats,'hours':body.hours,'model':None,'retrieved_count':0,'possibly_truncated':False}
+        try:
+            answer=analytics.local_answer(body.question,selected,stats,matched) if body.mode=='demo' else await ai_analyzer.answer_question(body.question,selected,stats)
+            refs=analytics.validate_references(answer,selected)
+        except (ai_analyzer.AIError,ValueError) as exc:
+            raise HTTPException(502,str(exc)) from None
+        return {**answer.model_dump(),'mode':body.mode,'references':refs,'event_ids':[r['id'] for r in refs],
+                'statistics':stats,'hours':body.hours,'retrieved_count':len(selected),
+                'possibly_truncated':len(rows)==250,'model':config.MODEL if body.mode=='live' else None}
+
+
+# Shared gate serializes new paid routes and rate-limits before contacting Claude.
+operation_lock=asyncio.Lock()
+operation_times={}
+
+
+@asynccontextmanager
+async def paid_operation(mode, name):
+    if mode=='demo':
+        yield
+        return
+    if operation_lock.locked():
+        raise HTTPException(409,'AI-запит уже виконується.')
+    async with operation_lock:
+        now=time.monotonic()
+        if now-operation_times.get(name,float('-inf')) < 15:
+            raise HTTPException(429,'Зачекайте 15 секунд між AI-запитами цього типу.')
+        operation_times[name]=now
+        yield
+
+
+@app.post('/api/measure')
+def measure(body: MeasureRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    return spatial.measure(body.points)
+
+
+@app.post('/api/buffer')
+def buffer_zone(body: BufferRequest, authorization: Annotated[str | None, Depends(authorize)]):
+    try:
+        return spatial.buffers(body.center,body.radii_km)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
