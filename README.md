@@ -195,3 +195,138 @@ During live browser verification, the original CARTO tile URL returned an API-ke
 Публічне демо автоматично наповнюється 12 вигаданими повідомленнями й не витрачає API-баланс. **Не додавайте Anthropic-ключ для звичайного показу портфоліо.** Для навмисного ввімкнення LIVE на Render потрібні дві серверні змінні: `ANTHROPIC_API_KEY` та окремий `APP_TOKEN`. Ключі не зберігаються в Git.
 
 Безкоштовний сервіс може засинати після 15 хвилин без запитів; перше відкриття після сну буде повільнішим. Локальна SQLite на такому тарифі не постійна — після перезапуску демозаписи створюються знову. Це підходить для демонстрації, а для тривалого збереження LIVE-даних потрібне постійне сховище.
+
+## GeoPulse 2.0 — Civil crisis monitoring / Цивільний кризовий моніторинг
+
+Version **2.0.0** adds document review, evidence quality and ellipsoidal GIS tools.
+All existing scan/brief routes and legacy `event_type` values remain compatible.
+SQLite migration adds columns and a temporary preview table; existing records and IDs are preserved.
+The new `category` distinguishes `transport`, `infrastructure`, `emergency`,
+`environment` and `monitoring` without changing legacy database constraints. New LIVE source scans also classify civil categories, including environmental reports.
+
+### Multimodal Vision Ingestion — Preview & Confirm
+
+Use **+ ДОДАТИ ЗВІТ / ЗОБРАЖЕННЯ** to paste a civil-service report or upload PNG,
+JPEG or WebP (maximum 4 MiB). LIVE sends the submitted document to Anthropic using
+[base64 image content blocks](https://platform.claude.com/docs/en/build-with-claude/vision)
+and schema-constrained extraction; select a Vision-capable `ANTHROPIC_MODEL` available to your account.
+
+1. `POST /api/ingest` with `action: "preview"` (default), `mode`, `text`, optional
+   `image_base64` and `media_type`, `source_name`, `source_confidence`, `source_note`.
+   The response contains `event`, `warnings`, `preview_token`, and `saved: false`.
+2. Review all extracted fields, every coordinate digit and the source assessment.
+3. Send `POST /api/ingest` with only `action: "confirm"`, the same `mode` and the
+   opaque `preview_token`. Confirmation uses the server's draft, never a client-supplied event.
+   Expiry: 15 minutes. Repeated confirmation is idempotent; confirmation and deduplication
+   are atomic in one SQLite transaction. Tokens cannot cross DEMO/LIVE modes.
+
+Supported local coordinates: decimal **latitude, longitude** with decimal dots;
+labelled `lat: ... lon: ...`; hemisphere-labelled DMS/DMM (`50°27′00.36″N 30°31′24.24″E`);
+and UTM-zone MGRS (`36U UA 24 91`). Multiple conflicting points, invalid ranges,
+odd MGRS digit counts and malformed angular notation are rejected. A report represents
+one point: create separate reports for separate places. Coordinates are assumed WGS84;
+other coordinate reference systems, decimal commas, UPS polar grids and unlabelled
+integer pairs are intentionally unsupported. Coverage: latitude −80…84°, longitude −180…180°.
+
+An explicit coordinate bypasses Nominatim. MGRS refers to a grid cell: its **centre**
+is shown, the original grid reference and cell resolution are preserved. Coordinate
+resolution is metadata, not a measurement of real-world accuracy. A named place uses
+cached Nominatim in LIVE or the existing local city fixtures in DEMO. Unresolved reports
+remain in the feed with no marker. OCR coordinates always require human verification;
+Claude never infers a location from the appearance of a map or landscape.
+
+**DEMO does not call Claude or perform OCR.** It parses text coordinates and uses
+labelled deterministic text classification. Image-only DEMO reports explicitly say
+that no image content was recognized and receive no invented coordinates. Add a textual
+coordinate or use **ДЕМО-ПРИКЛАД** to demonstrate the full workflow.
+
+Images are checked for allowed MIME/signature, bounded in size, and PNG dimensions
+are limited to 20 megapixels; full LIVE image decoding is performed by the provider.
+Original images/base64 are not stored in SQLite: only a SHA-256 image digest and supplied
+text are retained. Unconfirmed drafts are deleted on a subsequent preview after expiry;
+confirmed drafts retain only their token digest, event ID, mode and expiry. Up to 200
+unexpired drafts can exist. The total request-body limit is approximately 5.7 MB.
+
+### Neutral SVG symbols and evidence quality
+
+Five high-contrast local SVG symbols represent civil transport, infrastructure,
+emergency, environmental and general-monitoring categories. Settings allow switching
+between SVG and classic symbols; the old type filter and a new category filter coexist.
+No new symbology CDN is required. Untrusted report/AI content is rendered as text.
+
+Each card and popup shows **two separate badges**:
+
+- `source_confidence`: high / medium / approximate — explicitly a **user assessment**,
+  not an AI verification score. High/medium manual imports require a written rationale.
+  Existing RSS/Telegram records default to unverified/approximate; AI cannot upgrade them.
+- `geo_accuracy`: high / medium / approximate — describes coordinate representation
+  quality. Decimal/DMS digit resolution, MGRS cell size and possible OCR errors are
+  explained in the popup. A Nominatim centroid remains approximate. No badge establishes
+  that a reported event happened at that coordinate.
+
+### Buffer zones and geodetic measurements
+
+**Буферна зона (Радіус)** supports concentric 5, 15, 50 and 150 km presets, plus a custom
+radius from 0.001 to 1000 km. Choose radii and click the map. `POST /api/buffer` accepts
+`center: {lat, lon}` and `radii_km`, returning GeoJSON polygons sampled every 3° using
+GeographicLib direct geodesics on WGS84. Boundaries are sampled visual approximations;
+these geometric buffers are not physical impact, flood, smoke or service-availability models.
+Zones remain browser overlays and are not saved as events.
+
+The **Лінійка** now accepts 2–100 points. `POST /api/measure` receives a `points` array
+of `{lat, lon}` and returns total metres/kilometres plus each segment's initial **true
+azimuth** using GeographicLib's WGS84 inverse geodesic. The map displays the latest
+segment's azimuth and the total path length. This is not a projected grid/directional
+angle: calculating one requires a named projection and convergence correction.
+Coincident points have no defined azimuth. Escape ends and clears the measurement.
+
+### Chat with Map — Civil Q&A
+
+The analytical dialog includes a question field and a 1/6/24-hour window.
+`POST /api/ask` accepts `{mode, question, hours}`. Retrieval uses a bounded snapshot
+of the latest 250 same-mode records, deterministic keyword/place ranking and at most
+40 records supplied to Claude. Statistics explicitly describe that bounded snapshot.
+LIVE returns schema-validated `answer`, `findings` with `event_ids`, and `uncertainty`.
+Every evidence ID must belong to the supplied context; invalid references reject the
+response. The backend attaches actual coordinates/timestamps from SQLite as `references`.
+The AI cannot execute SQL, call tools or change records. No context means no paid call.
+
+DEMO produces a clearly labelled local keyword search and aggregate overview, not a
+simulated semantic AI answer. Referenced markers/cards are highlighted; clicking an
+ID clears conflicting filters, closes the dialog and focuses its marker. Unlocated
+records are still valid evidence and are identified as having no location.
+
+### Access, privacy, migration and verification
+
+New LIVE ingestion and Q&A use the existing APP_TOKEN policy and fail closed on public
+hosting; LIVE is serialized across the new routes and throttled to one request of each
+type per 15 seconds per process. Existing scan/brief cooldowns remain. Cross-origin writes
+are rejected. DEMO never spends API credits even if a key is configured. One worker is
+required for SQLite/Nominatim/process-local rate limits.
+
+**Confirmed reports are readable by visitors of this server, including public DEMO.**
+Use fictional inputs for public demonstrations. Do not upload private documents, personal
+identifiers or confidential information. This MVP is not a private document repository,
+independent fact checker, official warning service or model of an incident's impact.
+
+Before updating an installation, stop the server and back up its SQLite file, including
+any pending WAL, using SQLite's backup facilities. Restart with the existing DB path;
+`Database.initialize()` runs additive, idempotent migration. No table is dropped.
+Legacy category labels are mapped to civil categories; original event types stay intact.
+
+Run `python -m pytest -q` and `node --check frontend/app.js`. The v2 tests cover coordinate
+formats and ambiguity, MGRS cell centres, Preview/Confirm/expiry/idempotence, mode isolation,
+mocked Claude Vision transport, invalid uploads, Q&A evidence validation, authentication,
+WGS84 azimuth/distances/buffers, and migration of a legacy database. See `VERIFICATION.md`
+for actual execution results and the distinction between mocked and live API verification.
+
+### Українською: робочий сценарій 2.0
+
+1. У DEMO натисніть **ДОДАТИ ЗВІТ / ЗОБРАЖЕННЯ → ДЕМО-ПРИКЛАД → ПОПЕРЕДНІЙ ПЕРЕГЛЯД**.
+2. Перевірте суть, WGS84, MGRS, тип і дві незалежні оцінки якості. Лише після
+   **ПІДТВЕРДИТИ ТА НАНЕСТИ НА КАРТУ** запис з'явиться в SQLite та на карті.
+3. Оберіть категорію, нейтральний SVG-стиль, буферну зону або багатоточкову лінійку.
+4. В AI-зведенні поставте запитання. DEMO відповість локально, LIVE — через Claude.
+   Посилання [#ID] показують реальні записи вибірки та підсвічують їх на карті.
+5. Для LIVE потрібні наявні серверні налаштування ключа/токена. DEMO не розпізнає
+   зображення і не витрачає баланс. Точні цифри координат не роблять джерело достовірним.

@@ -43,3 +43,29 @@ The original CARTO URL returned visible API-key placeholder tiles despite succes
 - External source formats, API access and tile-service conditions can change.
 - The agent shell cannot access external networks or bind a server. The user started the server; browser tools verified it. Terminal-app control was blocked by the computer-use tool.
 - API keys, .env, databases and exported live data are excluded from the source archive.
+
+## GeoPulse 2.0.0 upgrade — 2026-12-19
+
+- All 24 pre-existing tests preserved and passing after the additive migration.
+- Full suite at this checkpoint: **58 passed**, one existing Starlette/httpx deprecation
+  warning. Executed with Python 3.15 from the existing local virtual environment;
+  temporary databases isolated under `/tmp`, no API credits used by tests.
+- `node --check frontend/app.js`: passed.
+- New Vision requests tested with a mocked Anthropic transport, including image-before-text
+  ordering, JSON schema validation and incomplete responses. No real image was transmitted
+  to Anthropic during this automated verification. A configured model's live Vision/OCR
+  accuracy remains account- and document-dependent.
+- Numeric spatial tests compare ellipsoidal segment lengths/azimuths and all sampled
+  buffer radii to GeographicLib, including coincident points. MGRS resolution and
+  grid-centre semantics checked separately from source verification.
+
+- Local Chrome smoke test completed: 12 records before Preview, still 12 after Preview,
+  13 only after confirmation; saved WGS84/MGRS and separate source/geodata badges shown.
+- Civil Q&A for Kyiv returned two same-mode references and highlighted both cards.
+- Two-/three-point ruler displayed ellipsoidal total distance and last-segment true
+  azimuth; 5/15 km buffer polygons rendered. SVG/classic style switch worked.
+- Switched to existing LIVE records and back without scraping or paid calls; original
+  saved LIVE data remained available after migration. Tested on localhost, not Render v2.
+- Browser verification found a sentence-final punctuation bug in decimal coordinates;
+  fixed and covered by a new regression test.
+- Final additional regressions: compatible coarse MGRS/text WGS84 references retain the more precise supplied coordinate; LIVE scan preserves the new civil environmental category. Full suite: **58 passed**.

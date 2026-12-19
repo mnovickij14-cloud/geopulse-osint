@@ -7,3 +7,4 @@ geopy>=2.4,<3
 python-dotenv>=1.1,<2
 mgrs>=1.5,<2
 pydantic>=2.10,<3
+geographiclib>=2,<3
