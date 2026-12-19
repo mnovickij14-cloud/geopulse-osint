@@ -9,11 +9,13 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23151e19'/%3E%3Cpath d='M8 21h7l4-10 5 20 4-10h5' stroke='%23bbf78f' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="/static/styles.css?v=2.0.0">
+  <link rel="stylesheet" href="/static/styles.css?v=3.0.0">
   <script src="https://cdn.tailwindcss.com" defer></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
-  <script src="/static/app.js?v=2.0.0" defer></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" defer></script>
+  <script src="/static/gis.js?v=3.0.0" defer></script>
+  <script src="/static/app.js?v=3.0.0" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#event-feed">До стрічки подій</a>
@@ -28,7 +30,7 @@
   </aside>
   <div class="workspace">
     <header class="topbar">
-      <div class="wordmark">GEOPULSE<span class="version">OSINT / 02</span></div>
+      <div class="wordmark">GEOPULSE<span class="version">OSINT / 03</span></div>
       <nav class="breadcrumb" aria-label="Поточна сторінка">Робочий простір <span>/</span> <strong>Моніторинг ситуації</strong></nav>
       <div class="header-right"><span class="connection"><i></i> CRISIS MONITOR</span><span class="clock" id="clock">--:--:-- UTC</span></div>
     </header>
@@ -47,13 +49,20 @@
         <article class="metric"><div class="metric-top">РЕГІОНИ У ВИБІРЦІ <span>◎</span></div><div class="metric-bottom"><strong id="region-count">00</strong><span id="top-region">немає даних</span></div></article>
         <article class="metric"><div class="metric-top">ГЕОЛОКАЦІЯ <span>⌖</span></div><div class="metric-bottom"><strong id="located-count">00<span class="metric-unit">%</span></strong><span id="unlocated-count">0 без координат</span></div></article>
       </section>
+      <div class="gis-toolbar" aria-label="ГІС-інструменти">
+        <button id="polygon-tool" class="button secondary" aria-pressed="false">⬡ Полігон</button><button id="finish-polygon" class="button secondary" hidden>Замкнути полігон</button><button id="reset-polygon" class="button secondary" hidden>Скинути полігон</button>
+        <label><input id="fence-enabled" type="checkbox" disabled>Фільтр полігону</label>
+        <label><input id="heat-toggle" type="checkbox">Теплова карта (Heatmap)</label>
+        <button id="gis-import-button" class="button secondary">Імпорт GeoJSON / KML</button><button id="clear-imports" class="button secondary" hidden>Очистити імпорт</button>
+        <span id="polygon-stats" role="status"></span><span id="gis-notice">Шари імпорту локальні для вкладки; вони не змінюють базу подій.</span>
+      </div>
       <section class="monitor" aria-label="Карта та стрічка">
         <aside class="feed-panel">
           <div class="feed-header"><div class="panel-title"><i class="tiny-dot mint-bg"></i> СТРІЧКА ПОДІЙ <span id="feed-count">0</span></div><button id="refresh-button" class="icon-button" aria-label="Оновити збережені події" title="Оновити збережені події">↻</button></div>
           <div class="feed-controls">
             <div class="mode-switch" aria-label="Режим даних"><button data-mode="demo" class="selected">DEMO <span>синтетичні дані</span></button><button data-mode="live">LIVE <span>відкриті джерела</span></button></div>
             <label class="search-box"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="Пошук міста або події…" aria-label="Пошук міста або події"><kbd>/</kbd></label>
-            <div class="select-row"><label><span class="sr-only">Часовий інтервал</span><select id="hours"><option value="24">Останні 24 години</option><option value="6">Останні 6 годин</option><option value="1">Остання година</option></select></label><label><span class="sr-only">Важливість</span><select id="severity"><option value="">Усі рівні</option><option value="high">Висока</option><option value="medium">Середня</option><option value="low">Низька</option></select></label></div>
+            <div class="select-row"><label><span class="sr-only">Часовий інтервал</span><select id="hours"><option value="24">Останні 24 години</option><option value="48">Останні 48 годин</option><option value="6">Останні 6 годин</option><option value="1">Остання година</option></select></label><label><span class="sr-only">Важливість</span><select id="severity"><option value="">Усі рівні</option><option value="high">Висока</option><option value="medium">Середня</option><option value="low">Низька</option></select></label></div>
             <label class="category-select">Категорія моніторингу<select id="category"><option value="">Усі категорії</option><option value="transport">Логістика / транспорт</option><option value="infrastructure">Енергетика / інфраструктура</option><option value="emergency">Надзвичайні події</option><option value="environment">Погода / довкілля</option><option value="monitoring">Загальний моніторинг</option></select></label>
             <div class="type-filters" aria-label="Тип події"><button data-type="" class="selected">Усі події</button><button data-type="air_alert">Тривоги</button><button data-type="explosion">Вибухи</button><button data-type="infrastructure">Інфраструктура</button><button data-type="movement">Рух</button><button data-type="info">Інформація</button></div>
           </div>
@@ -78,7 +87,14 @@
           <div class="map-bottom"><div class="coordinate-display"><span class="coordinate-system" id="coordinate-system">WGS84</span><span id="cursor-coordinates">Наведіть курсор на карту</span><button id="coordinate-toggle" title="Перемкнути WGS84 / MGRS" aria-label="Перемкнути WGS84 / MGRS">⇄</button></div><span class="scale-note">Точність — у картці події</span></div>
         </section>
       </section>
-      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v2.0.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
+      <section id="elevation-panel" class="elevation-panel" hidden aria-labelledby="elevation-title">
+        <div class="profile-heading"><h2 id="elevation-title">Профіль висот · останній сегмент A → B</h2><button id="close-elevation" class="icon-button" aria-label="Закрити профіль висот">×</button></div>
+        <div class="profile-controls"><label>Висота A над землею, м<input id="height-a" type="number" min="0" max="500" step="1" value="10"></label><label>Висота B над землею, м<input id="height-b" type="number" min="0" max="500" step="1" value="10"></label><span id="profile-status" role="status"></span></div>
+        <svg id="elevation-chart" viewBox="0 0 1000 165" preserveAspectRatio="none" role="img" aria-label="Профіль висот рельєфу та геометрична лінія видимості"></svg>
+        <label class="profile-sample">Зразок профілю<input id="profile-sample" type="range" min="0" max="27" value="0"><output id="profile-readout"></output></label>
+        <p id="profile-attribution"></p><p id="profile-limitations"></p>
+      </section>
+      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v3.0.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
     </main>
   </div>
   <div id="toast-region" role="status" aria-live="polite"></div>
@@ -104,5 +120,7 @@
     <button id="confirm-ingest" class="button primary" hidden>ПІДТВЕРДИТИ ТА НАНЕСТИ НА КАРТУ</button>
     <p id="ingest-status" role="status"></p>
   </dialog>
+<dialog id="gis-import-dialog" aria-labelledby="gis-import-title"><div class="dialog-header"><h2 id="gis-import-title">Імпорт GeoJSON / KML</h2><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><p class="dialog-subtitle">WGS84: Point, LineString, Polygon та Multi-геометрії. До 1 МБ, 500 об’єктів і 10000 координат. Шар не зберігається у SQLite та не бере участі в AI/Heatmap. Вміст надсилається серверу для перевірки; не додавайте конфіденційні дані.</p><form id="gis-import-form" class="stack-form"><label for="gis-file">Файл GeoJSON / KML</label><input id="gis-file" type="file" accept=".geojson,.json,.kml,application/geo+json,application/vnd.google-earth.kml+xml" required><button id="import-submit" class="button primary">Перевірити та додати шар</button></form><p id="import-status" role="status"></p></dialog>
+  <dialog id="gis-export-dialog" aria-labelledby="gis-export-title"><div class="dialog-header"><h2 id="gis-export-title">Експорт ГІС-шарів</h2><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><form id="gis-export-form" class="stack-form"><label>Формат<select id="gis-format"><option value="geojson">GeoJSON</option><option value="kml">KML (Google Earth)</option></select></label><label><input type="checkbox" id="export-events" checked>Події поточної вибірки</label><label><input type="checkbox" id="export-polygon" checked>Полігон відбору</label><label><input type="checkbox" id="export-route" checked>Поточна лінія вимірювання</label><label><input type="checkbox" id="export-buffers" checked>Буферні зони</label><label><input type="checkbox" id="export-imports">Імпортований шар</label><button id="export-submit" class="button primary">Завантажити файл</button></form><p id="export-status" role="status"></p></dialog>
 </body>
 </html>
