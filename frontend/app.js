@@ -12,8 +12,8 @@ const TYPES = {
 };
 const SEVERITY = {high: "ВИСОКА", medium: "СЕРЕДНЯ", low: "НИЗЬКА"};
 const state = {mode: "demo", events: [], filtered: [], type: "", severity: "", hours: 24,
-  search: "", selected: null, token: "", scanning: false, liveAvailable: false, coordinateSystem: "WGS84", ruler: false};
-let map, markers, measureLayer, measurePoints = [], coordinateTimer, coordinateVersion = 0, loadVersion = 0;
+  search: "", selected: null, token: "", scanning: false, liveAvailable: false, coordinateSystem: "WGS84", ruler: false, category: "", markerStyle: "svg", highlighted: new Set(), buffer: false};
+let map, markers, measureLayer, bufferLayer, measurePoints = [], coordinateTimer, coordinateVersion = 0, loadVersion = 0;
 const markerLookup = new Map();
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -47,7 +47,7 @@ function sourceLink(url, text) {
     if (!["https:", "http:"].includes(parsed.protocol)) return el("span", "", "Посилання відсутнє");
     const a = el("a", "", text); a.href = parsed.href; a.target = "_blank"; a.rel = "noopener noreferrer";
     a.addEventListener("click", e => e.stopPropagation()); return a;
-  } catch { return el("span", "", "Синтетичний приклад"); }
+  } catch { return el("span", "", "Без зовнішнього посилання"); }
 }
 function utcTime(value) {
   const d = new Date(value);
@@ -76,9 +76,9 @@ function initMap() {
   tiles.on("tileload", () => { if (tileWarning) { tileWarning.remove(); tileWarning = null; } });
   markers = L.markerClusterGroup ? L.markerClusterGroup({showCoverageOnHover: false, maxClusterRadius: 36,
     iconCreateFunction: c => L.divIcon({html: String(c.getChildCount()), className: "marker-cluster", iconSize: [34, 34]})}) : L.layerGroup();
-  markers.addTo(map); measureLayer = L.layerGroup().addTo(map);
+  markers.addTo(map); measureLayer = L.layerGroup().addTo(map); bufferLayer = L.layerGroup().addTo(map);
   map.on("mousemove", trackCoordinates);
-  map.on("click", e => { if (state.ruler) addMeasurePoint(e.latlng); });
+  map.on("click", e => { if (state.ruler) addMeasurePoint(e.latlng); else if (state.buffer) addBuffer(e.latlng); });
   new ResizeObserver(() => map.invalidateSize()).observe($("#map"));
 }
 function trackCoordinates(e) {
@@ -100,11 +100,11 @@ function trackCoordinates(e) {
 }
 function popup(event) {
   const node = el("div", "popup");
-  node.append(el("div", "type-label", TYPES[event.event_type].label), el("h3", "", event.location_name || "Місце не визначене"),
+  node.append(el("div", "type-label", categoryFor(event).label), el("h3", "", event.location_name || "Місце не визначене"),
     el("p", "", event.summary));
-  if (hasCoordinates(event)) node.append(el("div", "popup-meta", `WGS84 ${event.lat.toFixed(4)}, ${event.lon.toFixed(4)}`),
-    el("div", "popup-meta", `MGRS ${event.mgrs_coords || "—"} · сітка 1 км`));
-  node.append(el("p", "popup-note", "Приблизний центр місцевості. Точне місце події не встановлено."),
+  if (hasCoordinates(event)) node.append(el("div", "popup-meta", `WGS84 ${event.lat.toFixed(6)}, ${event.lon.toFixed(6)}`),
+    el("div", "popup-meta", `MGRS ${event.mgrs_coords || "—"}`));
+  node.append(qualityBadges(event), el("p", "popup-note", geoNote(event)), el("p", "popup-note", event.source_note || "Джерело незалежно не перевірено."),
     sourceLink(event.source_url, `${event.source_name} ↗`));
   return node;
 }
@@ -112,12 +112,12 @@ function drawMarkers() {
   if (!markers) return;
   markers.clearLayers(); markerLookup.clear();
   for (const event of state.filtered.filter(hasCoordinates)) {
-    const type = TYPES[event.event_type];
+    const type = categoryFor(event);
     const marker = L.marker([event.lat, event.lon], {
       title: `${event.location_name}: ${type.label}`, keyboard: true,
-      icon: L.divIcon({className: `event-marker${state.selected === event.id ? " selected" : ""}`,
+      icon: L.divIcon({className: `event-marker${state.selected === event.id || state.highlighted.has(event.id) ? " selected" : ""}`,
         // Only hardcoded category constants enter the icon HTML.
-        html: `<div class="marker-core" style="--event-color:${type.color}"><span>${type.symbol}</span></div>`,
+        html: markerHTML(type),
         iconSize: [30, 30], iconAnchor: [15, 15]}),
     }).bindPopup(popup(event));
     marker.on("click", () => { state.selected = event.id; highlightCards(); });
@@ -125,14 +125,16 @@ function drawMarkers() {
   }
 }
 function highlightCards() {
-  $$(".event-card").forEach(card => card.classList.toggle("selected", Number(card.dataset.id) === state.selected));
+  $$(".event-card").forEach(card => card.classList.toggle("selected", Number(card.dataset.id) === state.selected || state.highlighted.has(Number(card.dataset.id))));
 }
 function selectEvent(event) {
   state.selected = event.id; highlightCards();
   const marker = markerLookup.get(event.id);
   if (!marker || !map) { toast("Для цього повідомлення немає визначеної геолокації."); return; }
-  const reveal = () => { map.flyTo(marker.getLatLng(), Math.max(map.getZoom(), 9), {duration: .6}); marker.openPopup(); };
-  if (markers.zoomToShowLayer) markers.zoomToShowLayer(marker, reveal); else reveal();
+  // Open an independent popup even when two records share a clustered coordinate.
+  map.stop();
+  map.flyTo(marker.getLatLng(), Math.min(map.getMaxZoom(), Math.max(map.getZoom(), 9)), {duration: .6});
+  L.popup({autoPan:false}).setLatLng(marker.getLatLng()).setContent(popup(event)).openOn(map);
   if (matchMedia("(max-width:620px)").matches) $(".map-panel").scrollIntoView({behavior: "smooth", block: "start"});
 }
 function drawFeed() {
@@ -145,7 +147,7 @@ function drawFeed() {
   }
   const fragment = document.createDocumentFragment();
   for (const event of state.filtered) {
-    const type = TYPES[event.event_type] || TYPES.info;
+    const type = categoryFor(event);
     const card = el("article", "event-card"); card.dataset.id = event.id; card.tabIndex = 0;
     card.setAttribute("aria-label", `${event.location_name || "Без геолокації"}. ${type.label}. Показати на карті`);
     card.style.setProperty("--event-color", type.color);
@@ -160,7 +162,7 @@ function drawFeed() {
     const source = el("div", "card-source");
     source.append(el("span", "", event.is_demo ? "DEMO / синтетичний запис" : event.source_name), sourceLink(event.source_url, "Джерело ↗"));
     card.append(top, location, el("p", "card-summary", event.summary),
-      el("div", "card-coordinates", event.mgrs_coords ? `⌖ ${event.mgrs_coords} · приблизно, сітка 1 км` : "⌖ Координати не встановлені"), source);
+      el("div", "card-coordinates", event.mgrs_coords ? `⌖ ${event.mgrs_coords}` : "⌖ Координати не встановлені"), qualityBadges(event), source);
     card.addEventListener("click", () => selectEvent(event));
     card.addEventListener("keydown", e => { if (e.target === card && ["Enter", " "].includes(e.key)) { e.preventDefault(); selectEvent(event); } });
     fragment.append(card);
@@ -170,6 +172,7 @@ function drawFeed() {
 function render() {
   const since = Date.now() - state.hours * 3600000, search = state.search.toLocaleLowerCase("uk-UA");
   state.filtered = state.events.filter(e => (!state.type || e.event_type === state.type)
+    && (!state.category || categoryFor(e).key === state.category)
     && (!state.severity || e.severity === state.severity)
     && new Date(e.published_at || e.created_at).getTime() >= since
     && `${e.summary} ${e.location_name || ""} ${e.region_name || ""}`.toLocaleLowerCase("uk-UA").includes(search));
@@ -202,7 +205,8 @@ async function loadEvents() {
 async function setMode(mode) {
   if (state.scanning || mode === state.mode) return;
   if (mode === "live" && !state.liveAvailable) { toast("LIVE не налаштований. Публічне DEMO працює без API-ключа."); return; }
-  state.mode = mode; state.events = []; state.selected = null;
+  map?.stop(); map?.closePopup();
+  state.mode = mode; state.events = []; state.selected = null; state.highlighted.clear(); $("#ask-result").replaceChildren(); $("#brief-content").textContent="";
   $$("[data-mode]").forEach(b => b.classList.toggle("selected", b.dataset.mode === mode));
   $("#scan-label").textContent = mode === "demo" ? "RUN DEMO SCAN" : "RUN AI SCAN";
   $("#feed-footer-text").textContent = mode === "demo" ? "DEMO · вигадані повідомлення" : "LIVE · публічні повідомлення, не верифіковані";
@@ -241,6 +245,7 @@ async function showBrief() {
   $("#brief-button").disabled = true;
   try {
     const data = await api("/api/brief", {mode, hours: 6});
+    if (mode !== state.mode) return;
     $("#brief-content").textContent = data.brief;
     $("#brief-subtitle").textContent = `${mode.toUpperCase()} · ${data.event_count} повідомлень за ${data.hours} годин · ${data.model || "локальний демозвіт"} · ${utcTime(data.generated_at)} UTC`;
   } catch (error) { $("#brief-content").textContent = error.message || "Помилка зведення."; }
@@ -262,40 +267,175 @@ async function showSources() {
 }
 function fitMap() {
   if (!map) return;
+  map.stop(); map.closePopup();
   const coords = state.filtered.filter(hasCoordinates).map(e => [e.lat, e.lon]);
   if (coords.length) map.fitBounds(L.latLngBounds(coords), {paddingTopLeft: [65, 125], paddingBottomRight: [65, 130], maxZoom: 9});
   else map.setView([48.65, 31.6], 6);
 }
 function toggleRuler(force) {
+  ++measureVersion;
+  if (state.buffer) toggleBuffer(false);
   state.ruler = typeof force === "boolean" ? force : !state.ruler;
   $("#ruler-button").setAttribute("aria-pressed", String(state.ruler));
   $("#ruler-hint").hidden = !state.ruler;
   if (map) map.getContainer().style.cursor = state.ruler ? "crosshair" : "";
   if (!state.ruler) { measurePoints = []; measureLayer?.clearLayers(); }
 }
-function addMeasurePoint(point) {
-  if (measurePoints.length === 2) { measurePoints = []; measureLayer.clearLayers(); }
+let measureVersion=0;
+async function addMeasurePoint(point) {
+  if (measurePoints.length>=100) { toast("Максимум 100 точок. Завершіть вимір клавішею Esc."); return; }
   measurePoints.push(point);
-  L.circleMarker(point, {radius: 4, color: "#b9f68d", fillOpacity: 1}).addTo(measureLayer);
-  if (measurePoints.length === 2) {
-    const distance = map.distance(...measurePoints);
-    const text = distance < 1000 ? `${distance.toFixed(0)} м` : `${(distance / 1000).toFixed(2)} км`;
-    L.polyline(measurePoints, {color: "#b9f68d", weight: 2, dashArray: "5,6"}).addTo(measureLayer)
-      .bindTooltip(text, {permanent: true, direction: "center", className: "distance-label"}).openTooltip();
-    $("#ruler-hint").textContent = `${text} по прямій · Клік — новий вимір · Esc — завершити`;
-  } else $("#ruler-hint").textContent = "Оберіть другу точку · Esc — завершити";
+  const version=++measureVersion;
+  measureLayer.clearLayers();
+  measurePoints.forEach(p=>L.circleMarker(p,{radius:4,color:"#b9f68d",fillOpacity:1}).addTo(measureLayer));
+  if (measurePoints.length<2) { $("#ruler-hint").textContent="Оберіть наступну точку · Esc — очистити"; return; }
+  L.polyline(measurePoints,{color:"#b9f68d",weight:2,dashArray:"5,6"}).addTo(measureLayer);
+  try {
+    const result=await api("/api/measure",{points:measurePoints.map(p=>({lat:p.lat,lon:p.lng}))});
+    if (version!==measureVersion || !state.ruler) return;
+    const last=result.segments.at(-1), azimuth=last.initial_azimuth_deg;
+    $("#ruler-hint").textContent=`WGS84 · Разом ${result.distance_km.toFixed(3)} км / ${result.distance_m.toFixed(1)} м · Останній сегмент: ${azimuth===null?"азимут не визначений":azimuth.toFixed(2)+"° істинний початковий азимут"} · ${measurePoints.length} точок · Клік — продовжити · Esc — очистити`;
+  } catch(error) { if(version===measureVersion) toast(error.message,true); }
 }
 function exportGeoJSON() {
   const features = state.filtered.filter(hasCoordinates).map(e => ({type: "Feature", geometry: {type: "Point", coordinates: [e.lon, e.lat]},
     properties: {id: e.id, summary: e.summary, event_type: e.event_type, severity: e.severity,
       location_name: e.location_name, mgrs: e.mgrs_coords, published_at: e.published_at, source_url: e.source_url,
-      is_demo: Boolean(e.is_demo), accuracy: "area_centroid_not_incident_location"}}));
+      is_demo: Boolean(e.is_demo), geo_accuracy: e.geo_accuracy, coordinate_resolution_m: e.coordinate_resolution_m, source_confidence:e.source_confidence, category:categoryFor(e).key, geocode_status:e.geocode_status}}));
   if (!features.length) { toast("У вибірці немає подій із координатами."); return; }
   const blob = new Blob([JSON.stringify({type: "FeatureCollection", features}, null, 2)], {type: "application/geo+json"});
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = `geopulse-${state.mode}-${new Date().toISOString().slice(0, 10)}.geojson`;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const CATEGORIES = {
+  transport:{key:"transport",label:"ЛОГІСТИКА / ТРАНСПОРТ",symbol:"⇢",color:"#c4a7f2",path:'<path d="M3 6h12v10H3zM15 10h4l3 4v2h-7M6 6v5h6V6"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'},
+  infrastructure:{key:"infrastructure",label:"ЕНЕРГЕТИКА / ІНФРАСТРУКТУРА",symbol:"ϟ",color:"#8fc3f5",path:'<path d="M13 2 5 13h6l-1 9 9-13h-6z"/>'},
+  emergency:{key:"emergency",label:"НАДЗВИЧАЙНІ ПОДІЇ",symbol:"!",color:"#ff998d",path:'<path d="m12 3 10 18H2zM12 9v5M12 17v1"/>'},
+  environment:{key:"environment",label:"ПОГОДА / ДОВКІЛЛЯ",symbol:"≈",color:"#72d7c6",path:'<path d="M3 17c4-7 8 7 12 0s5 1 7 0M4 12c3-6 7 5 10 0s6 0 8-1M12 3c-4 0-6 3-5 6 4 1 8-2 5-6z"/>'},
+  monitoring:{key:"monitoring",label:"ЗАГАЛЬНИЙ МОНІТОРИНГ",symbol:"i",color:"#c5ed9e",path:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/>'}
+};
+function categoryFor(event) {
+  const fallback={movement:"transport",infrastructure:"infrastructure",air_alert:"emergency",explosion:"emergency",info:"monitoring"};
+  return CATEGORIES[event.category] || CATEGORIES[fallback[event.event_type]] || CATEGORIES.monitoring;
+}
+function markerHTML(type) {
+  // Hardcoded SVG paths only; source text is always rendered with textContent.
+  return `<div class="marker-core" style="--event-color:${type.color}">${state.markerStyle==="classic"?`<span>${type.symbol}</span>`:`<svg viewBox="0 0 24 24" aria-hidden="true">${type.path}</svg>`}</div>`;
+}
+const QUALITY={high:"Висока",medium:"Середня",approximate:"Приблизна"};
+function qualityBadges(event) {
+  const node=el("div","quality-badges");
+  node.append(el("span",`quality-badge ${event.source_confidence || "approximate"}`,`Джерело: ${QUALITY[event.source_confidence] || "Приблизна"}`),
+    el("span",`quality-badge ${event.geo_accuracy || "approximate"}`,`Геодані: ${hasCoordinates(event)?QUALITY[event.geo_accuracy] || "Приблизна":"Не визначено"}`));
+  node.title=`Оцінка джерела — користувацька, не незалежна верифікація. ${geoNote(event)}`;
+  return node;
+}
+function geoNote(event) {
+  if (!hasCoordinates(event)) return "Координати не встановлені.";
+  if(event.geocode_status==="area_centroid") return "Приблизний центр населеного пункту. MGRS: сітка 1 км. Місце події не виміряне.";
+  return `Явно наведені координати; ${event.coordinate_format || "WGS84"}. Роздільність запису ≈ ${event.coordinate_resolution_m?.toFixed(2) || "невідома"} м; фактична точність та зв’язок із подією не підтверджені.`;
+}
+function toggleBuffer(force) {
+  ++bufferVersion;
+  state.buffer=typeof force==="boolean"?force:!state.buffer;
+  if(state.buffer && state.ruler) { state.ruler=false; ++measureVersion; measurePoints=[]; measureLayer?.clearLayers(); $("#ruler-hint").hidden=true; $("#ruler-button").setAttribute("aria-pressed","false"); }
+  $("#buffer-controls").hidden=!state.buffer;
+  $("#buffer-button").setAttribute("aria-pressed",String(state.buffer));
+  if(map) map.getContainer().style.cursor=state.buffer||state.ruler?"crosshair":"";
+}
+let bufferVersion=0;
+async function addBuffer(point) {
+  const radii=$$("input[name=radius]:checked").map(i=>Number(i.value));
+  const custom=$("#custom-radius").value;
+  if(custom) radii.push(Number(custom));
+  if(!radii.length || radii.some(r=>!Number.isFinite(r)||r<=0||r>1000)) { toast("Оберіть радіус у межах 0.001–1000 км.",true); return; }
+  const version=++bufferVersion;
+  $("#buffer-result").textContent="Обчислення зони…";
+  try {
+    const data=await api("/api/buffer",{center:{lat:point.lat,lon:point.lng},radii_km:radii});
+    if(version!==bufferVersion || !state.buffer) return;
+    bufferLayer.clearLayers();
+    L.geoJSON(data,{style:{color:"#91c9f7",weight:1.5,fillOpacity:.035,dashArray:"6,5"},onEachFeature:(feature,layer)=>layer.bindTooltip(`${feature.properties.radius_km} км · геометричний буфер WGS84`)}).addTo(bufferLayer);
+    L.circleMarker(point,{radius:4,color:"#91c9f7",fillOpacity:1}).addTo(bufferLayer);
+    $("#buffer-result").textContent=`Центр ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} · ${[...new Set(radii)].sort((a,b)=>a-b).join(" / ")} км`;
+  }catch(error){ if(version===bufferVersion) {$("#buffer-result").textContent="Не вдалося побудувати зону.";toast(error.message,true);} }
+}
+$("#buffer-button").addEventListener("click",()=>map?toggleBuffer():toast("Карта недоступна.",true));
+$("#clear-buffers").addEventListener("click",()=>{++bufferVersion;bufferLayer?.clearLayers();$("#buffer-result").textContent="Зони очищено.";});
+$("#buffer-controls").addEventListener("submit",e=>e.preventDefault());
+$("#category").addEventListener("change",e=>{state.category=e.target.value;render();});
+$("#marker-style").addEventListener("change",e=>{state.markerStyle=e.target.value;drawMarkers();});
+
+let ingestMode="demo", previewToken=null, previewFingerprint=null, imageObjectURL=null, previewBusy=false;
+function invalidatePreview(){previewToken=null;$("#ingest-preview").hidden=true;$("#confirm-ingest").hidden=true;}
+function reportFingerprint(){return JSON.stringify([$("#report-text").value,$("#report-image").files[0]?.name,$("#report-image").files[0]?.lastModified,$("#report-source").value,$("#report-confidence").value,$("#report-note").value]);}
+$("#ingest-button").addEventListener("click",()=>{
+  ingestMode=state.mode;invalidatePreview();$("#ingest-status").textContent="";$("#ingest-mode").textContent=`${ingestMode.toUpperCase()} · PREVIEW → CONFIRM`;openDialog("#ingest-dialog");
+});
+$("#ingest-form").addEventListener("input",invalidatePreview);
+$("#report-example").addEventListener("click",()=>{
+  $("#report-text").value="Навчальний звіт комунальної служби: ремонт електромережі, Київ. WGS84: 50.4501, 30.5234. Це вигаданий приклад.";
+  invalidatePreview();
+});
+$("#report-image").addEventListener("change",()=>{
+  invalidatePreview(); if(imageObjectURL) URL.revokeObjectURL(imageObjectURL);
+  const file=$("#report-image").files[0]; const img=$("#image-preview");img.hidden=true;img.removeAttribute("src");
+  if(file && ["image/png","image/jpeg","image/webp"].includes(file.type) && file.size<=4*1024*1024){imageObjectURL=URL.createObjectURL(file);img.src=imageObjectURL;img.hidden=false;}
+});
+function readImage(file){return new Promise((resolve,reject)=>{
+  if(!file){resolve(null);return;}
+  if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>4*1024*1024){reject(new Error("Потрібен PNG/JPEG/WebP до 4 МіБ."));return;}
+  const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=()=>reject(new Error("Не вдалося прочитати файл."));reader.readAsDataURL(file);
+});}
+$("#ingest-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(previewBusy)return;previewBusy=true;invalidatePreview();
+  $("#preview-submit").disabled=true;$("#ingest-status").textContent="Аналізуємо документ…";
+  const fingerprint=reportFingerprint();
+  try{
+    const file=$("#report-image").files[0];const encoded=await readImage(file);
+    const body={mode:ingestMode,action:"preview",text:$("#report-text").value,source_name:$("#report-source").value,source_confidence:$("#report-confidence").value,source_note:$("#report-note").value};
+    if(encoded){body.image_base64=encoded;body.media_type=file.type;}
+    const data=await api("/api/ingest",body);
+    if(fingerprint!==reportFingerprint()||ingestMode!==data.mode){$("#ingest-status").textContent="Ввід змінився. Повторіть Preview.";return;}
+    const event=data.event,node=$("#ingest-preview");node.replaceChildren(el("h3","","Перевірте перед збереженням"));
+    const fields=[["Режим",data.mode.toUpperCase()],["Суть",event.summary],["Категорія",categoryFor(event).label],["Важливість",SEVERITY[event.severity]],["Місце",event.location_name||"Не визначено"],["WGS84",hasCoordinates(event)?`${event.lat.toFixed(6)}, ${event.lon.toFixed(6)}`:"Немає координат"],["MGRS",event.mgrs_coords||"—"],["Геодані",geoNote(event)],["Джерело",`${event.source_name}: ${QUALITY[event.source_confidence]}. ${event.source_note}`]];
+    const list=el("dl");fields.forEach(([key,value])=>list.append(el("dt","",key),el("dd","",value)));node.append(list,el("p","preview-warnings",data.warnings.join("\n")));
+    previewToken=data.preview_token;previewFingerprint=fingerprint;node.hidden=false;$("#confirm-ingest").hidden=false;
+    $("#ingest-status").textContent="Ще не збережено. Preview діє 15 хвилин.";
+  }catch(error){$("#ingest-status").textContent=error.message;}finally{previewBusy=false;$("#preview-submit").disabled=false;}
+});
+$("#confirm-ingest").addEventListener("click",async()=>{
+  if(!previewToken||previewFingerprint!==reportFingerprint()){invalidatePreview();return;}
+  $("#confirm-ingest").disabled=true;
+  try{
+    const data=await api("/api/ingest",{mode:ingestMode,action:"confirm",preview_token:previewToken});
+    invalidatePreview();$("#ingest-dialog").close();toast(data.added?"Звіт підтверджено і збережено.":"Цей звіт уже збережений.");
+    if(state.mode===data.mode){await loadEvents();if(hasCoordinates(data.event))selectEvent(data.event);}
+  }catch(error){$("#ingest-status").textContent=error.message;}finally{$("#confirm-ingest").disabled=false;}
+});
+$("#ask-form").addEventListener("submit",async e=>{
+  e.preventDefault();const mode=state.mode;const result=$("#ask-result");$("#ask-submit").disabled=true;result.textContent="Аналізуємо вибірку…";
+  try{
+    const data=await api("/api/ask",{mode,question:$("#ask-question").value,hours:Number($("#ask-hours").value)});
+    if(mode!==state.mode)return;
+    result.replaceChildren(el("p","",`${data.mode.toUpperCase()} · ${data.model||"локальний DEMO-пошук"} · ${data.retrieved_count} записів для відповіді / ${data.statistics.count} у вибірці за ${data.hours} год.`),el("p","",data.answer));
+    data.findings.forEach(f=>result.append(el("p","",f.text)));
+    result.append(el("p","preview-warnings",data.uncertainty));
+    if(data.possibly_truncated)result.append(el("p","preview-warnings","Вибірка обмежена останніми 250 повідомленнями; статистика не охоплює всю історію."));
+    data.references.forEach(ref=>{
+      const row=el("div","evidence-row");const button=el("button","",`[#${ref.id}] ${ref.location_name||"Без геолокації"} · показати на карті`);button.type="button";
+      row.append(button,el("div","",`${ref.mgrs_coords||"MGRS відсутній"} · ${ref.published_at||ref.created_at} · Геодані: ${QUALITY[ref.geo_accuracy]||"Приблизна"}`));
+      button.addEventListener("click",()=>{
+        $("#brief-dialog").close();state.type="";state.category="";state.severity="";state.search="";state.hours=Math.max(state.hours,data.hours);
+        $("#category").value="";$("#severity").value="";$("#search").value="";$("#hours").value=String(state.hours);$$("[data-type]").forEach(b=>b.classList.toggle("selected",b.dataset.type===""));render();
+        const event=state.events.find(x=>x.id===ref.id);if(event)selectEvent(event);else toast("Запис поза завантаженою вибіркою карти.");
+      });result.append(row);
+    });
+    state.highlighted=new Set(data.event_ids);drawMarkers();highlightCards();
+  }catch(error){if(mode===state.mode)result.textContent=error.message;}finally{$("#ask-submit").disabled=false;}
+});
+
 $("#scan-button").addEventListener("click", runScan);
 $("#demo-button").addEventListener("click", runScan);
 $("#brief-button").addEventListener("click", showBrief);
@@ -325,7 +465,7 @@ $("#token-form").addEventListener("submit", e => {
   $("#settings-dialog").close(); toast("Токен застосовано для поточної вкладки.");
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") toggleRuler(false);
+  if (e.key === "Escape") { toggleRuler(false); toggleBuffer(false); }
   if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !$$("dialog").some(d => d.open)) { e.preventDefault(); $("#search").focus(); }
 });
 function updateClock() { $("#clock").textContent = `${new Date().toLocaleTimeString("uk-UA", {timeZone: "UTC"})} UTC`; }

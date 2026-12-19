@@ -9,11 +9,11 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23151e19'/%3E%3Cpath d='M8 21h7l4-10 5 20 4-10h5' stroke='%23bbf78f' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="/static/styles.css?v=0.2.0">
+  <link rel="stylesheet" href="/static/styles.css?v=2.0.0">
   <script src="https://cdn.tailwindcss.com" defer></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
-  <script src="/static/app.js?v=0.2.0" defer></script>
+  <script src="/static/app.js?v=2.0.0" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#event-feed">До стрічки подій</a>
@@ -28,14 +28,15 @@
   </aside>
   <div class="workspace">
     <header class="topbar">
-      <div class="wordmark">GEOPULSE<span class="version">OSINT / 01</span></div>
+      <div class="wordmark">GEOPULSE<span class="version">OSINT / 02</span></div>
       <nav class="breadcrumb" aria-label="Поточна сторінка">Робочий простір <span>/</span> <strong>Моніторинг ситуації</strong></nav>
-      <div class="header-right"><span class="connection"><i></i> LOCAL WORKSPACE</span><span class="clock" id="clock">--:--:-- UTC</span></div>
+      <div class="header-right"><span class="connection"><i></i> CRISIS MONITOR</span><span class="clock" id="clock">--:--:-- UTC</span></div>
     </header>
     <main>
       <section class="page-heading">
         <div><div class="eyebrow">OPEN-SOURCE INTELLIGENCE</div><h1>Ситуаційний моніторинг<span class="heading-dot">.</span></h1><p>Відкриті джерела. Структуровані дані. Просторовий контекст.</p></div>
         <div class="heading-actions">
+          <button class="button secondary" id="ingest-button">+ ДОДАТИ ЗВІТ / ЗОБРАЖЕННЯ</button>
           <button class="button secondary" id="brief-button"><span aria-hidden="true">✧</span> AI SITUATIONAL BRIEF</button>
           <button class="button primary" id="scan-button"><span id="scan-icon" aria-hidden="true">↻</span><span id="scan-label">RUN DEMO SCAN</span></button>
         </div>
@@ -53,6 +54,7 @@
             <div class="mode-switch" aria-label="Режим даних"><button data-mode="demo" class="selected">DEMO <span>синтетичні дані</span></button><button data-mode="live">LIVE <span>відкриті джерела</span></button></div>
             <label class="search-box"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="Пошук міста або події…" aria-label="Пошук міста або події"><kbd>/</kbd></label>
             <div class="select-row"><label><span class="sr-only">Часовий інтервал</span><select id="hours"><option value="24">Останні 24 години</option><option value="6">Останні 6 годин</option><option value="1">Остання година</option></select></label><label><span class="sr-only">Важливість</span><select id="severity"><option value="">Усі рівні</option><option value="high">Висока</option><option value="medium">Середня</option><option value="low">Низька</option></select></label></div>
+            <label class="category-select">Категорія моніторингу<select id="category"><option value="">Усі категорії</option><option value="transport">Логістика / транспорт</option><option value="infrastructure">Енергетика / інфраструктура</option><option value="emergency">Надзвичайні події</option><option value="environment">Погода / довкілля</option><option value="monitoring">Загальний моніторинг</option></select></label>
             <div class="type-filters" aria-label="Тип події"><button data-type="" class="selected">Усі події</button><button data-type="air_alert">Тривоги</button><button data-type="explosion">Вибухи</button><button data-type="infrastructure">Інфраструктура</button><button data-type="movement">Рух</button><button data-type="info">Інформація</button></div>
           </div>
           <div class="feed-section-label"><span>ОСТАННІ ПОВІДОМЛЕННЯ</span><span>НОВІ ↓</span></div>
@@ -60,21 +62,47 @@
           <div class="feed-footer"><i class="tiny-dot amber-bg"></i><span id="feed-footer-text">DEMO · вигадані повідомлення</span></div>
         </aside>
         <section class="map-panel" aria-label="Інтерактивна карта подій">
-          <div class="map-topbar"><div class="map-title"><span class="tiny-dot mint-bg"></span> СИТУАЦІЙНА КАРТА <span class="map-country">UKRAINE</span></div><div class="map-toolbar"><button id="fit-map" title="Показати всі події" aria-label="Показати всі події">⌖</button><button id="ruler-button" title="Виміряти відстань" aria-label="Виміряти відстань" aria-pressed="false">↔</button><button id="export-button" title="Експорт GeoJSON" aria-label="Експорт GeoJSON">↧</button></div></div>
+          <div class="map-topbar"><div class="map-title"><span class="tiny-dot mint-bg"></span> СИТУАЦІЙНА КАРТА <span class="map-country">UKRAINE</span></div><div class="map-toolbar"><button id="fit-map" title="Показати всі події" aria-label="Показати всі події">⌖</button><button id="ruler-button" title="Виміряти відстань" aria-label="Виміряти відстань" aria-pressed="false">↔</button><button id="buffer-button" title="Буферна зона (Радіус)" aria-label="Буферна зона (Радіус)" aria-pressed="false">◎</button><button id="export-button" title="Експорт GeoJSON" aria-label="Експорт GeoJSON">↧</button></div></div>
           <div id="map"></div>
+          <form id="buffer-controls" class="buffer-controls" hidden>
+            <strong>Буферна зона · WGS84</strong>
+            <div class="buffer-presets"><label><input type="checkbox" name="radius" value="5" checked>5 км</label><label><input type="checkbox" name="radius" value="15" checked>15 км</label><label><input type="checkbox" name="radius" value="50">50 км</label><label><input type="checkbox" name="radius" value="150">150 км</label></div>
+            <label>Свій радіус, км<input id="custom-radius" type="number" min="0.001" max="1000" step="any" placeholder="0.001–1000"></label>
+            <p>Оберіть радіуси й натисніть точку на карті. Це геометрична зона, не модель поширення події.</p>
+            <button type="button" id="clear-buffers">Очистити зони</button><span id="buffer-result" role="status"></span>
+          </form>
           <div class="map-mode-badge" id="map-mode-badge"><i class="tiny-dot amber-bg"></i> DEMO DATA <span>НЕ РЕАЛЬНІ ПОДІЇ</span></div>
           <div class="map-hint" id="map-hint"><div class="radar-art"><span></span><i></i></div><div class="eyebrow">YOUR INTELLIGENCE STARTS HERE</div><h2>Дані набувають координат.</h2><p>Завантажте навчальну вибірку, щоб побачити<br>карту, категорії та аналітичне зведення.</p><button class="button primary" id="demo-button">Завантажити демодані <span>↗</span></button></div>
           <div id="ruler-hint" class="ruler-hint" hidden>Оберіть дві точки на карті · Esc — завершити</div>
-          <div class="map-legend"><span class="legend-title">КАТЕГОРІЇ</span><span><i class="tiny-dot coral-bg"></i>Тривоги</span><span><i class="tiny-dot amber-bg"></i>Вибухи</span><span><i class="tiny-dot blue-bg"></i>Інфраструктура</span><span><i class="tiny-dot purple-bg"></i>Рух</span><span><i class="tiny-dot mint-bg"></i>Інформація</span></div>
-          <div class="map-bottom"><div class="coordinate-display"><span class="coordinate-system" id="coordinate-system">WGS84</span><span id="cursor-coordinates">Наведіть курсор на карту</span><button id="coordinate-toggle" title="Перемкнути WGS84 / MGRS" aria-label="Перемкнути WGS84 / MGRS">⇄</button></div><span class="scale-note">Мітки ≈ центри населених пунктів</span></div>
+          <div class="map-legend"><span class="legend-title">КАТЕГОРІЇ</span><span><i class="tiny-dot coral-bg"></i>Надзвичайні</span><span><i class="tiny-dot amber-bg"></i>Довкілля</span><span><i class="tiny-dot blue-bg"></i>Інфраструктура</span><span><i class="tiny-dot purple-bg"></i>Транспорт</span><span><i class="tiny-dot mint-bg"></i>Моніторинг</span></div>
+          <div class="map-bottom"><div class="coordinate-display"><span class="coordinate-system" id="coordinate-system">WGS84</span><span id="cursor-coordinates">Наведіть курсор на карту</span><button id="coordinate-toggle" title="Перемкнути WGS84 / MGRS" aria-label="Перемкнути WGS84 / MGRS">⇄</button></div><span class="scale-note">Точність — у картці події</span></div>
         </section>
       </section>
-      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v0.2.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
+      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v2.0.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
     </main>
   </div>
   <div id="toast-region" role="status" aria-live="polite"></div>
-  <dialog id="brief-dialog"><div class="dialog-header"><div><div class="eyebrow">GEOPULSE INTELLIGENCE</div><h2>AI Situational Brief <span>✧</span></h2></div><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><p class="dialog-subtitle" id="brief-subtitle">Останні 15 повідомлень за 6 годин</p><div id="brief-content" class="brief-content"></div><div class="dialog-footer">AI може помилятися. Кількість повідомлень не дорівнює кількості незалежних подій.</div></dialog>
+  <dialog id="brief-dialog"><div class="dialog-header"><div><div class="eyebrow">GEOPULSE INTELLIGENCE</div><h2>AI Situational Brief <span>✧</span></h2></div><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><p class="dialog-subtitle" id="brief-subtitle">Останні 15 повідомлень за 6 годин</p><div id="brief-content" class="brief-content"></div>
+    <form id="ask-form" class="stack-form"><label for="ask-question">Запитання до бази подій</label><textarea id="ask-question" rows="2" minlength="3" maxlength="1000" required placeholder="Які головні тенденції за останні 24 години?"></textarea>
+      <label>Період<select id="ask-hours"><option value="24">24 години</option><option value="6">6 годин</option><option value="1">1 година</option></select></label>
+      <button id="ask-submit" class="button primary" type="submit">ЗАПИТАТИ ПО КАРТІ</button></form>
+    <div id="ask-result" aria-live="polite"></div><div class="dialog-footer">AI може помилятися. Кількість повідомлень не дорівнює кількості незалежних подій.</div></dialog>
   <dialog id="sources-dialog"><div class="dialog-header"><div><div class="eyebrow">DATA PIPELINE</div><h2>Джерела та система</h2></div><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><div id="sources-content"></div></dialog>
-  <dialog id="settings-dialog"><div class="dialog-header"><h2>Доступ до API</h2><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><p class="dialog-subtitle">Якщо сервер захищено APP_TOKEN, введіть його тут. Токен зберігається лише в пам’яті вкладки.</p><form id="token-form"><label for="access-token">APP_TOKEN</label><input id="access-token" type="password" autocomplete="off" placeholder="Токен доступу до цього сервера"><button class="button primary" type="submit">Застосувати</button></form><p class="dialog-footer">ANTHROPIC_API_KEY зберігається лише в серверному .env. Не вводьте його в браузері.</p></dialog>
+  <dialog id="settings-dialog"><div class="dialog-header"><h2>Налаштування карти й доступу</h2><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><p class="dialog-subtitle">Якщо сервер захищено APP_TOKEN, введіть його тут. Токен зберігається лише в пам’яті вкладки.</p><label class="category-select">Стиль маркерів<select id="marker-style"><option value="svg">Нейтральні SVG</option><option value="classic">Класичні</option></select></label><form id="token-form"><label for="access-token">APP_TOKEN</label><input id="access-token" type="password" autocomplete="off" placeholder="Токен доступу до цього сервера"><button class="button primary" type="submit">Застосувати</button></form><p class="dialog-footer">ANTHROPIC_API_KEY зберігається лише в серверному .env. Не вводьте його в браузері.</p></dialog>
+<dialog id="ingest-dialog" aria-labelledby="ingest-title">
+    <div class="dialog-header"><div><div class="eyebrow" id="ingest-mode">DEMO</div><h2 id="ingest-title">Додати звіт / зображення</h2></div><button class="close-dialog icon-button" aria-label="Закрити">×</button></div>
+    <p class="dialog-subtitle">Preview не додає подію. У LIVE текст і зображення передаються Anthropic. DEMO не виконує OCR: додайте координати текстом або скористайтеся прикладом. Збережені записи доступні відвідувачам сервера — не вводьте приватні дані.</p>
+    <form id="ingest-form" class="stack-form">
+      <label for="report-text">Текст звіту</label><textarea id="report-text" rows="5" maxlength="12000" placeholder="Ремонт електромережі. Київ. WGS84: 50.4501, 30.5234"></textarea>
+      <label for="report-image">Зображення PNG / JPEG / WebP · до 4 МіБ</label><input id="report-image" type="file" accept="image/png,image/jpeg,image/webp"><img id="image-preview" hidden alt="Обране зображення для аналізу">
+      <label for="report-source">Джерело</label><input id="report-source" maxlength="120" value="Ручний звіт" required>
+      <label for="report-confidence">Оцінка джерела користувачем (не автоматична верифікація)</label><select id="report-confidence"><option value="approximate">Приблизна / не перевірено</option><option value="medium">Середня — потрібне обґрунтування</option><option value="high">Висока — потрібне обґрунтування</option></select>
+      <label for="report-note">Підстава оцінки джерела</label><input id="report-note" maxlength="300" placeholder="Наприклад: звірено з повідомленням комунальної служби">
+      <div class="form-actions"><button type="button" class="button secondary" id="report-example">ДЕМО-ПРИКЛАД</button><button id="preview-submit" type="submit" class="button primary">ПОПЕРЕДНІЙ ПЕРЕГЛЯД</button></div>
+    </form>
+    <div id="ingest-preview" aria-live="polite" hidden></div>
+    <button id="confirm-ingest" class="button primary" hidden>ПІДТВЕРДИТИ ТА НАНЕСТИ НА КАРТУ</button>
+    <p id="ingest-status" role="status"></p>
+  </dialog>
 </body>
 </html>
