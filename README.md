@@ -1,8 +1,23 @@
-# GeoPulse OSINT
+# GeoPulse OSINT 3.0
 
 **Public-source news → Claude extraction → approximate geocoding → a dark geospatial dashboard.**
 
 A local-first portfolio MVP built with Python, FastAPI, SQLite, Anthropic Claude, Nominatim and Leaflet. English documentation is followed by Ukrainian instructions.
+
+## Version 3.0 — civil spatial analytics
+
+Version 3.0 preserves the 2.0 API, SQLite event schema, DEMO/LIVE separation and all 58
+existing tests. It adds elevation profiles, sampled terrain visibility, polygon geofencing,
+GeoJSON/KML interchange, nearby-event discovery and a density layer. No new dependencies
+or database migration are required for these modules.
+
+| Module | Implementation / API |
+| --- | --- |
+| Elevation & sampled visibility | `backend/elevation.py`, `POST /api/elevation` |
+| Polygon geometry & filtering | `backend/geometry.py`, `POST /api/polygon` |
+| GeoJSON / KML interchange | `backend/gis_io.py`, `POST /api/gis/import`, `POST /api/gis/export` |
+| Nearby events | `backend/correlations.py`, `GET /api/correlations` |
+| Interactive GIS UI | `frontend/gis.js`, Leaflet and Leaflet.heat 0.2.0 |
 
 ## Quick start
 
@@ -330,3 +345,95 @@ for actual execution results and the distinction between mocked and live API ver
    Посилання [#ID] показують реальні записи вибірки та підсвічують їх на карті.
 5. Для LIVE потрібні наявні серверні налаштування ключа/токена. DEMO не розпізнає
    зображення і не витрачає баланс. Точні цифри координат не роблять джерело достовірним.
+
+
+## GeoPulse 3.0 — spatial analytics architecture
+
+### Elevation profile and sampled terrain visibility
+
+Draw at least two ruler points. The last segment opens an interactive SVG profile;
+A/B height inputs (0–500 m above ground) recalculate the straight geometric sightline.
+Sampling follows the WGS84 geodesic: 28 points by default (26 intermediate), configurable
+22–32; supported segment length is 1 m–200 km. Hover or move the sample slider to inspect
+elevation, distance and sampled clearance.
+
+DEMO uses a deterministic **synthetic training surface**, never actual metres above sea
+level. LIVE requests heights from the fixed Open-Meteo elevation endpoint, attributed to
+**Open-Meteo / Copernicus DEM 2021 GLO-90 (90 m)**. Successful profiles are cached in the
+existing SQLite geocache for 30 days; changing mast heights reuses terrain samples.
+Requests are bounded to 3.5 seconds overall, 64 KB responses and at least five seconds
+between uncached lookups per process. Failures suspend external lookups for 60 seconds
+and return an explicitly labelled synthetic fallback. Public LIVE access follows APP_TOKEN
+protection; terrain queries do not need an Anthropic key or spend AI credits.
+
+The calculation includes approximate spherical Earth curvature, but not atmospheric
+refraction, Fresnel clearance, buildings, trees or obstacles between samples. Green/red
+indicates only the sampled DEM result. Synthetic profiles stay amber. **Neither mode
+certifies radio connectivity, safe flight, surveying accuracy or continuous visibility.**
+Open-Meteo failure does not stop the rest of the dashboard. Offline profile fallback
+works locally, but an uncached browser still needs the map/CDN assets from the network.
+
+### Polygon geofencing
+
+Choose **Полігон**, click at least three vertices and finish with the button or double-click.
+The server validates geometry, calculates WGS84 ellipsoidal area (km² / hectares) and
+perimeter, then returns same-mode event IDs inside the selected zone. The checkbox
+enables/disables feed and marker filtering without discarding the polygon; reset removes it.
+
+Polygon containment uses straight longitude/latitude GeoJSON edges; measurements use
+ellipsoidal geodesics. The outer boundary is included and hole boundaries excluded.
+Regional dateline-crossing polygons are unwrapped. Self-intersections, invalid holes,
+zero-area rings, latitude >= 85° in absolute value and longitude spans over 180° are
+rejected. Limits: eight rings and 500 vertices per polygon. Filtering is a bounded snapshot
+of up to 1,000 events; the API explicitly reports truncation.
+
+### GeoJSON and KML interoperability
+
+**Імпорт GeoJSON / KML** validates an uploaded UTF-8 file and adds a separate local map
+layer. Point, LineString, Polygon and their Multi variants are supported; polygon holes
+and optional altitudes are preserved. An imported polygon can become the active geofence.
+Imported features do not create SQLite events, enter AI context, affect correlation counts
+or contribute to the heatmap. Mode changes clear temporary GIS overlays.
+
+The export dialog selects GeoJSON or KML and includes the current located event selection,
+active polygon, ruler path, buffer polygons and/or imported overlays. Both use WGS84
+longitude/latitude ordering; KML is compatible with Google Earth. Styles are not round-tripped.
+Limits: 1 MB input, 500 features, 10,000 coordinates overall and 2,000 points per route.
+Custom GeoJSON CRS, invalid coordinates and unsupported geometry are rejected. KML parsing
+rejects DTD/entities, network links and active update/model/track elements; no referenced
+resources are fetched. Imported text is escaped when displayed or exported.
+
+### Nearby events and heatmap
+
+Spatial correlation considers valid same-mode event locations within **15 km** and the
+last **48 hours**, excluding future timestamps. A grid narrows candidates; final boundary
+decisions use GeographicLib WGS84 distance. Up to 1,000 recent records are inspected.
+Badges show the neighbor count; the button highlights available related cards/markers and
+clears conflicting filters. Returned neighbor IDs are limited to 50 and truncation is labelled.
+Proximity is a search relationship, **not evidence of causality or incident verification**.
+
+The **Теплова карта (Heatmap)** layer uses equal-weight, located events from the current
+filtered selection. It visualizes record density, not severity, physical risk or population
+exposure. Leaflet.heat is loaded from a pinned CDN; if unavailable, ordinary markers still work.
+
+### Українською: робочий сценарій 3.0
+
+1. Відкрийте DEMO: усі попередні можливості 2.0 залишаються доступними.
+2. Лінійкою поставте дві точки, перегляньте профіль і змініть висоти А/Б.
+   Позначка «синтетична поверхня» означає навчальний розрахунок, а не реальний рельєф.
+3. Намалюйте й замкніть полігон: з'являться площа, периметр і відфільтровані події.
+4. Увімкніть тепловий шар або підсвітіть сусідні записи через бейдж кореляції.
+5. Експортуйте GeoJSON/KML; імпортуйте файл як окремий шар. Дані імпорту не записуються
+   до бази автоматично. Скиньте полігон або вимкніть його фільтр для повної стрічки.
+
+### Verification and deployment
+
+Run `python -m pytest -q`, `node --check frontend/app.js` and
+`node --check frontend/gis.js`. The full suite has **90 passing tests**: all 58 existing
+checks plus 32 new cases. See `VERIFICATION.md` for mocked and real-service coverage.
+
+The existing `render.yaml` remains compatible: free Python service, install from
+`requirements.txt`, start `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`, health
+check `/api/health`, public DEMO and ephemeral `/tmp` SQLite storage. Keep the service
+linked to GitHub `main` with automatic deployment enabled. Persistent storage/retention
+requires a separate hosting decision; the free demo can recreate its 12 synthetic fixtures.

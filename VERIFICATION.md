@@ -69,3 +69,32 @@ The original CARTO URL returned visible API-key placeholder tiles despite succes
 - Browser verification found a sentence-final punctuation bug in decimal coordinates;
   fixed and covered by a new regression test.
 - Final additional regressions: compatible coarse MGRS/text WGS84 references retain the more precise supplied coordinate; LIVE scan preserves the new civil environmental category. Full suite: **58 passed**.
+
+
+## GeoPulse 3.0.0 — 2026-12-19
+
+- Full suite: **90 passed** (all 58 existing tests preserved, 32 added cases); one existing
+  Starlette/httpx deprecation warning. Tests use isolated temporary SQLite databases and
+  mocked external services; no Anthropic credits are spent by the suite.
+- JavaScript syntax checks cover both `frontend/app.js` and `frontend/gis.js`.
+- New cases cover WGS84 sampling, deterministic synthetic profiles, terrain obstruction
+  and curvature, bounded Open-Meteo transport/cache/failure behavior, public LIVE token
+  policy, polygon areas/holes/boundaries/dateline/invalid topology, GIS round trips and
+  hostile XML rejection, API body limits, exact 15 km boundaries, 48-hour cutoffs,
+  neighbor-ID caps, dateline/polar proximity and DEMO/LIVE isolation.
+- Local Chrome: DEMO ruler displayed 28 samples; changing endpoint heights updated the
+  sampled visibility result. Real LIVE Open-Meteo lookup also returned 28 heights with
+  the Copernicus DEM attribution; no paid AI request was made for this verification.
+- Local polygon around Kyiv: 164.399 km², 16,439.91 ha, 52.620 km perimeter; two matching
+  demo records remained in the feed. Reset restored the selection. Heatmap rendered;
+  nearby-event buttons highlighted the two Kyiv records.
+- Browser KML export downloaded two Points and one Polygon. Server parsing verified all
+  three features, and native browser upload reimported the file successfully as a local
+  map layer without adding SQLite events.
+- Synthetic profiles and unavailable terrain are explicitly labelled. Sampled visibility
+  is not independently verified radio visibility, and sparse terrain samples cannot
+  rule out obstacles between samples. Imported layers and nearby-event counts are not
+  independent evidence of real incidents.
+- Render configuration retains free plan, PORT-based startup, public demo, health route
+  and ephemeral SQLite path. Production deployment verification is recorded separately
+  after publication; earlier version-specific limitations above are historical checkpoints.
