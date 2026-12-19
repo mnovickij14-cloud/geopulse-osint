@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: geopulse-osint
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PUBLIC_DEMO
+        value: "true"
+      - key: DATABASE_PATH
+        value: /tmp/geopulse/geopulse.sqlite3
+      - key: PYTHONUNBUFFERED
+        value: "1"
+    # No API key is needed for the public demo. Add secrets only in Render's
+    # Environment panel if intentionally enabling authenticated LIVE requests.
