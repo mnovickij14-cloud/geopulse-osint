@@ -9,14 +9,14 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23151e19'/%3E%3Cpath d='M8 21h7l4-10 5 20 4-10h5' stroke='%23bbf78f' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="/static/styles.css?v=4.0.0">
+  <link rel="stylesheet" href="/static/styles.css?v=4.1.0">
   <script src="https://cdn.tailwindcss.com" defer></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" defer></script>
   <script src="/static/gis.js?v=3.0.0" defer></script>
   <script src="/static/zones.js?v=4.0.0" defer></script>
-  <script src="/static/app.js?v=4.0.1" defer></script>
+  <script src="/static/app.js?v=4.1.0" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#event-feed">До стрічки подій</a>
@@ -70,6 +70,11 @@
             <label class="category-select">Категорія моніторингу<select id="category"><option value="">Усі категорії</option><option value="transport">Логістика / транспорт</option><option value="infrastructure">Енергетика / інфраструктура</option><option value="emergency">Надзвичайні події</option><option value="environment">Погода / довкілля</option><option value="monitoring">Загальний моніторинг</option></select></label>
             <div class="type-filters" aria-label="Тип події"><button data-type="" class="selected">Усі події</button><button data-type="air_alert">Тривоги</button><button data-type="explosion">Вибухи</button><button data-type="infrastructure">Інфраструктура</button><button data-type="movement">Рух</button><button data-type="info">Інформація</button></div>
           </div>
+          <div id="live-tabs" hidden role="group" aria-label="Вміст стрічки та карти">
+            <button data-view="news" aria-pressed="true">Новини <b>0</b></button>
+            <button data-view="located" aria-pressed="false">На карті <b>0</b></button>
+            <button data-view="weather" aria-pressed="false">Погода <b>0</b></button>
+          </div>
           <div class="feed-section-label"><span>ОСТАННІ ПОВІДОМЛЕННЯ</span><span>НОВІ ↓</span></div>
           <div id="event-feed" class="event-feed" tabindex="0"><div class="empty-state"><div class="empty-symbol">⌖</div><h2>Очікуємо на дані</h2><p>Запустіть демонстраційне сканування, щоб дослідити можливості GeoPulse.</p></div></div>
           <div class="feed-footer"><i class="tiny-dot amber-bg"></i><span id="feed-footer-text">DEMO · вигадані повідомлення</span></div>
@@ -118,7 +123,7 @@
         <label class="profile-sample">Зразок профілю<input id="profile-sample" type="range" min="0" max="27" value="0"><output id="profile-readout"></output></label>
         <p id="profile-attribution"></p><p id="profile-limitations"></p>
       </section>
-      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v4.0.2</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
+      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v4.1.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
     </main>
   </div>
   <div id="toast-region" role="status" aria-live="polite"></div>

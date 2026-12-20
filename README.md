@@ -1,4 +1,4 @@
-# GeoPulse OSINT 4.0
+# GeoPulse OSINT 4.1
 
 **Public-source news → Claude extraction → approximate geocoding → a dark geospatial dashboard.**
 
@@ -11,7 +11,7 @@ A local-first portfolio MVP built with Python, FastAPI, SQLite, Anthropic Claude
 Панель джерел показує час перевірки, останній час даних і помилки. Модель погоди
 для 22 центрів міст не є офіційною системою оповіщення. Порогові позначки спрацьовують
 для грози, крижаної мряки або дощу, вітру від 50 км/год, температури від +35 або до −20 °C.
-Новини відбираються за словами у заголовках трьох RSS і не отримують вигаданих координат.
+У LIVE спочатку відкриваються «Новини». Вкладка «На карті» залишає тільки записи з геолокацією, а «Погода» показує модельні прогнози окремо. Шість RSS-стрічок охоплюють Укрінформ, Суспільне й Українську правду. Регіональні заголовки Укрінформу включаються без тематичного фільтра. Для однозначних згадок на кшталт «у Львові» використовується центр міста, а не точне місце події.
 Кнопка Claude оплачується окремо за умовами API. Оновлення кожні 10 хвилин працює,
 поки відкрита видима вкладка LIVE. Фоновий збір при вимкненому Render не виконується.
 
@@ -29,7 +29,7 @@ A local-first portfolio MVP built with Python, FastAPI, SQLite, Anthropic Claude
 ## 4.0 · Free sources and persistence
 
 POST /api/public/refresh polls [Open-Meteo](https://open-meteo.com/) (CC BY 4.0),
-Ukrinform and Suspilne. A single worker shares a ten-minute cache across clients.
+Ukrinform, Ukrainska Pravda and Suspilne. Forecasts are separated from news by default. A single worker shares a ten-minute cache across clients.
 No automatic paid calls. The status field public_live indicates public access,
 live_enabled still describes protected AI availability. Weather flags are heuristic.
 The administrative graph counts communities with listed codes, using a static

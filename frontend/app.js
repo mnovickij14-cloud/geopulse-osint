@@ -11,7 +11,7 @@ const TYPES = {
   info: {label: "ІНФОРМАЦІЯ", symbol: "i", color: "#b9f68d"},
 };
 const SEVERITY = {high: "ВИСОКА", medium: "СЕРЕДНЯ", low: "НИЗЬКА"};
-const state = {mode: "demo", events: [], filtered: [], type: "", severity: "", hours: 24,
+const state = {view:"news",mode: "demo", events: [], filtered: [], type: "", severity: "", hours: 24,
   search: "", selected: null, token: "", scanning: false, liveAvailable: true, coordinateSystem: "WGS84", ruler: false, category: "", markerStyle: "svg", highlighted: new Set(), buffer: false};
 let map, markers, measureLayer, bufferLayer, measurePoints = [], coordinateTimer, coordinateVersion = 0, loadVersion = 0;
 const markerLookup = new Map();
@@ -142,7 +142,7 @@ function drawFeed() {
   if (!state.filtered.length) {
     const empty = el("div", "empty-state");
     empty.append(el("div", "empty-symbol", "⌖"), el("h2", "", state.events.length ? "Немає збігів" : "Поки без повідомлень"),
-      el("p", "", state.events.length ? "Змініть фільтри або пошуковий запит." : state.mode === "demo" ? "Натисніть RUN DEMO SCAN, щоб завантажити навчальну вибірку." : "Натисніть RUN AI SCAN для перевірки відкритих джерел. Потрібен серверний API-ключ."));
+      el("p", "", state.events.length ? "Змініть фільтри, інтервал часу або вкладку." : state.mode === "demo" ? "Натисніть RUN DEMO SCAN, щоб завантажити навчальну вибірку." : "Зачекайте на оновлення або натисніть «Оновити LIVE»."));
     feed.append(empty); return;
   }
   const fragment = document.createDocumentFragment();
@@ -157,6 +157,20 @@ function drawFeed() {
     time.dateTime = event.published_at || event.created_at;
     time.title = event.published_at ? `Час публікації: ${event.published_at}` : `Час отримання: ${event.created_at}. Час джерела невідомий.`;
     top.append(typeLabel, time);
+    if (state.mode === "live" && event.raw_text?.startsWith("RSS ")) {
+      card.classList.add("headline-card");
+      card.append(top, el("h3","headline",event.summary));
+      if (hasCoordinates(event)) card.append(el("div","headline-place","⌖ "+event.location_name+" · центр міста"));
+      const line = el("div","card-source");
+      line.append(el("span","",event.source_name),sourceLink(event.source_url,"Читати ↗"));
+      card.append(line);
+      const activate = () => hasCoordinates(event) ? selectEvent(event) : line.querySelector("a")?.click();
+      card.setAttribute("aria-label",event.summary + (hasCoordinates(event) ? ". Показати місто" : ". Читати джерело"));
+      card.onclick = activate;
+      card.onkeydown = e => { if (e.target===card && ["Enter"," "].includes(e.key)) { e.preventDefault(); activate(); } };
+      fragment.append(card);
+      continue;
+    }
     const location = el("div", "card-location", event.location_name || "Без геолокації");
     location.append(el("span", `severity-badge ${event.severity}`, SEVERITY[event.severity]));
     const source = el("div", "card-source");
@@ -169,14 +183,34 @@ function drawFeed() {
   }
   feed.append(fragment); highlightCards();
 }
+function splitFeed(events) {
+  const news = [], weather = [];
+  for (const event of events) {
+    const forecast = ["Open-Meteo", "MET Norway"].includes(event.source_name);
+    (forecast ? weather : news).push(event);
+  }
+  return {news, located: news.filter(hasCoordinates), weather};
+}
 function render() {
   const since = Date.now() - state.hours * 3600000, search = state.search.toLocaleLowerCase("uk-UA");
-  state.filtered = state.events.filter(e => (!state.type || e.event_type === state.type)
+  const matches = state.events.filter(e => (!state.type || e.event_type === state.type)
     && (!v3.fence || !v3.fenceEnabled || v3.fenceIds.has(e.id))
     && (!state.category || categoryFor(e).key === state.category)
     && (!state.severity || e.severity === state.severity)
     && new Date(e.published_at || e.created_at).getTime() >= since
     && `${e.summary} ${e.location_name || ""} ${e.region_name || ""}`.toLocaleLowerCase("uk-UA").includes(search));
+  state.filtered = matches;
+  if (state.mode === "live") {
+    const groups = splitFeed(matches);
+    state.filtered = groups[state.view];
+    $$("[data-view]").forEach(button => {
+      button.querySelector("b").textContent = groups[button.dataset.view].length;
+      button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
+    });
+    $("#feed-footer-text").textContent = state.view === "weather"
+      ? "Прогноз для міст · Open-Meteo / MET Norway"
+      : groups.news.length + " новин · " + groups.located.length + " з містом · решта лише у стрічці";
+  }
   const count = state.filtered.length;
   const regions = new Map();
   state.filtered.forEach(e => { if (e.region_name) regions.set(e.region_name, (regions.get(e.region_name) || 0) + 1); });
@@ -206,6 +240,10 @@ async function loadEvents() {
 async function setMode(mode) {
   if (state.scanning || mode === state.mode) return;
   civilRequest?.abort();
+  state.view = "news";
+  $("#live-tabs").hidden = mode !== "live";
+  $(".feed-section-label").hidden = mode === "live";
+  $("#event-feed").scrollTop = 0;
   $("#public-health").hidden = mode !== "live";
   $("#ai-extra").hidden = mode !== "live" || !state.aiEnabled;
   $("#zones-label").textContent = mode === "demo" ? "Зони контролю" : "Громади · архів статусів";
@@ -237,10 +275,10 @@ async function refreshCivil() {
     const data = await api("/api/public/refresh", {}, signal);
     if (signal.aborted) return;
     const failed = data.sources.filter(s => s.status === "error");
-    const count = data.sources.reduce((n,s)=>n+s.count,0);
+    const count = data.sources.filter(s=>s.count>0).length;
     badge.dataset.warning = Boolean(failed.length || !count || data.archive==="offline");
     badge.textContent = "Джерела · " + utcTime(data.checked) + " UTC · " +
-      (count ? data.sources.map(s=>s.name+" "+(s.status==="error"?"⚠":s.count)).join(" · ") : "Немає свіжих даних · показано кеш") +
+      (count ? count + " з даними · " + failed.length + " недоступні ↗" : "Немає свіжих даних · показано кеш") +
       (data.archive==="offline" ? " · архів офлайн" : "");
   } catch (error) {
     if (signal.aborted) return;
@@ -460,7 +498,7 @@ $("#ask-form").addEventListener("submit",async e=>{
       button.addEventListener("click",()=>{
         $("#brief-dialog").close();state.type="";state.category="";state.severity="";state.search="";state.hours=Math.max(state.hours,data.hours);
         $("#category").value="";$("#severity").value="";$("#search").value="";$("#hours").value=String(state.hours);$$("[data-type]").forEach(b=>b.classList.toggle("selected",b.dataset.type===""));render();
-        const event=state.events.find(x=>x.id===ref.id);if(event)selectEvent(event);else toast("Запис поза завантаженою вибіркою карти.");
+        const event=state.events.find(x=>x.id===ref.id);if(event){state.view=splitFeed([event]).weather.length?"weather":"news";render();selectEvent(event);}else toast("Запис поза завантаженою вибіркою карти.");
       });result.append(row);
     });
     state.highlighted=new Set(data.event_ids);drawMarkers();highlightCards();
@@ -486,6 +524,14 @@ $("#coordinate-toggle").addEventListener("click", () => {
   state.coordinateSystem = state.coordinateSystem === "WGS84" ? "MGRS" : "WGS84";
   $("#coordinate-system").textContent = state.coordinateSystem;
 });
+$$("[data-view]").forEach(button => button.addEventListener("click", () => {
+  state.view = button.dataset.view;
+  state.selected = null;
+  map?.closePopup();
+  $("#event-feed").scrollTop = 0;
+  render();
+  if (!$("#zones-toggle").checked && state.filtered.some(hasCoordinates)) fitMap();
+}));
 $$("[data-mode]").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $$("[data-type]").forEach(b => b.addEventListener("click", () => {
   state.type = b.dataset.type; $$("[data-type]").forEach(t => t.classList.toggle("selected", t === b)); render();

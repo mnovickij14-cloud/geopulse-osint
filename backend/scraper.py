@@ -46,17 +46,17 @@ def date_utc(value: str | None) -> str | None:
         return None
 
 
-def parse_rss(content: str, name: str) -> list[dict]:
+def parse_rss(content: str, name: str, limit: int = 15) -> list[dict]:
     if "<!DOCTYPE" in content.upper() or "<!ENTITY" in content.upper():
         raise ValueError("XML declarations are not permitted")
     root = ET.fromstring(content)
     result = []
-    for item in root.findall(".//item")[:15]:
+    for item in root.findall(".//item")[:limit]:
         title, body = clean(item.findtext("title", "")), clean(item.findtext("description", ""))
         text = title + (". " + body if body and body != title else "")
         link = safe_url(item.findtext("link"))
         if text.strip() and link:
-            result.append({"source_name": name, "raw_text": text, "source_url": link,
+            result.append({"source_name": name, "raw_text": text, "title": title, "source_url": link,
                            "published_at": date_utc(item.findtext("pubDate"))})
     return result
 
@@ -85,7 +85,8 @@ async def fetch_source(client: httpx.AsyncClient, source: dict):
                 if len(content) > MAX_BYTES:
                     raise ValueError("Source response exceeds 2 MB")
         text = content.decode("utf-8", errors="replace")
-        posts = (parse_rss if source["kind"] == "rss" else parse_telegram)(text, source["name"])
+        posts = (parse_rss(text, source["name"], source.get("limit", 15)) if source["kind"] == "rss"
+                 else parse_telegram(text, source["name"]))
         return posts, {**source, "status": "ok" if posts else "empty", "count": len(posts)}
     except (httpx.HTTPError, ValueError, ET.ParseError):
         return [], {**source, "status": "error", "count": 0, "error": "Джерело недоступне або змінило формат"}

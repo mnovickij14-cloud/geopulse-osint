@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoPulse OSINT", version="4.0.0", lifespan=lifespan)
+app = FastAPI(title="GeoPulse OSINT", version="4.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="static")
 
 
@@ -95,7 +95,7 @@ def index():
 
 @app.get("/api/status")
 def status():
-    return {"app": "GeoPulse OSINT", "version": "4.0.0", "public_live": True, "zone_source": bool(config.ZONES_GEOJSON_URL),
+    return {"app": "GeoPulse OSINT", "version": "4.1.0", "public_live": True, "zone_source": bool(config.ZONES_GEOJSON_URL),
             "civil_sources": public_feed.status, "checked": public_feed.checked, "archive": db.archive_status, "ai_configured": bool(config.API_KEY),
             "public_demo": config.PUBLIC_DEMO,
             "live_enabled": bool(config.API_KEY) and (not config.PUBLIC_DEMO or bool(config.APP_TOKEN)),

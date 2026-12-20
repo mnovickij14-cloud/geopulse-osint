@@ -2,6 +2,7 @@
 import asyncio
 import math
 import time
+import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -29,12 +30,34 @@ REGIONS = dict(zip((c[0] for c in CITIES), [
 ], strict=True))
 WEATHER = {"name": "Open-Meteo", "url": "https://open-meteo.com/"}
 MET = {"name":"MET Norway", "url":"https://www.met.no/en"}
-RSS = [s for s in scraper.SOURCES if s["kind"] == "rss"]
-RSS.append({"name":"Укрінформ · регіони", "url":"https://www.ukrinform.ua/rss/rubric-regions", "kind":"rss"})
-TOPICS = {"environment": ("погод", "ожелед", "сніг", "дощ", "павод", "повін", "мороз", "еколог", "синоптик", "прогнозу", "замороз", "туман"),
-          "transport": ("поїзд", "потяг", "залізниц", "автобус", "трамва"),
-          "infrastructure": ("водопостач", "опален", "світл", "електр", "водогін"),
-          "emergency": ("дтп", "пожеж", "рятуваль", "підтопл")}
+RSS = [dict(s, limit=60) for s in scraper.SOURCES if s["kind"] == "rss"]
+RSS.extend([
+    {"name":"Укрінформ · регіони", "url":"https://www.ukrinform.ua/rss/rubric-regions", "kind":"rss", "limit":60},
+    {"name":"Укрінформ · економіка", "url":"https://www.ukrinform.ua/rss/rubric-economy", "kind":"rss", "limit":60},
+    {"name":"Укрінформ · суспільство", "url":"https://www.ukrinform.ua/rss/rubric-society", "kind":"rss", "limit":60},
+    {"name":"Українська правда", "url":"https://www.pravda.com.ua/rss/", "kind":"rss", "limit":60},
+])
+TOPICS = {
+    "emergency": ("дтп", "пожеж", "рятуваль", "підтопл", "постраждал", "загину", "поранен", "евакуац", "аварі", "дснс"),
+    "infrastructure": ("водопостач", "опален", "світл", "електр", "водогін", "водоканал", "відключен", "знеструм", "енерг", "блекаут", "теплопостач", "ремонт", "пошкоджен", "відбудов"),
+    "transport": ("поїзд", "потяг", "залізниц", "автобус", "трамва", "тролейбус", "проїзд", "маршрутк", "перекрили рух", "обмеження руху", "транспорт"),
+    "environment": ("погод", "ожелед", "сніг", "дощ", "павод", "повін", "мороз", "еколог", "синоптик", "замороз", "туман"),
+    "monitoring": ("лікарн", "медичн", "школ", "громад", "допомог", "переселен", "житл", "укритт", "реабіліт", "волонтер", "освіт", "благодій"),
+}
+LOCATIVES = ("Києві Львові Одесі Харкові Дніпрі Вінниці Житомирі Рівному Луцьку Тернополі "
+             "Івано-Франківську Ужгороді Чернівцях Хмельницькому Черкасах Кропивницькому "
+             "Полтаві Чернігові Сумах Миколаєві Запоріжжі Херсоні").split()
+CITY_FOR = dict(zip(LOCATIVES, CITIES, strict=True))
+
+
+def headline_location(title):
+    places = {CITY_FOR[word] for word in re.findall(r"\b[УуВв] ([А-ЯІЇЄҐа-яіїєґ-]+)\b", title)
+              if word in CITY_FOR}
+    if len(places) != 1:
+        return {}
+    city, lat, lon = places.pop()
+    return dict(location_name=city, region_name=REGIONS[city], lat=lat, lon=lon,
+                geocode_status="area_centroid", mgrs_coords=to_mgrs(lat, lon))
 
 
 def weather_rows(payload, now):
@@ -123,13 +146,16 @@ async def headlines(client, source, now):
     for p in posts:
         if not p["published_at"] or datetime.fromisoformat(p["published_at"]) < now-timedelta(hours=48):
             continue
-        title = p["raw_text"].split(". ", 1)[0][:240]
+        title = (p.get("title") or p["raw_text"].split(". ", 1)[0])[:240]
         category = next((k for k, roots in TOPICS.items() if any(r in title.lower() for r in roots)), None)
-        if not category:
+        if not category and source["url"].endswith("rubric-regions"):
+            category = "monitoring"
+        if not category or not title:
             continue
+        place = headline_location(title)
         rows.append(dict(p, raw_text="RSS "+p["source_url"], summary=title, category=category,
                          severity="low", event_type="infrastructure" if category=="infrastructure" else "info",
-                         source_note="Тематичний фільтр заголовка RSS, без підтвердження місця."))
+                         source_note="Центр міста за згадкою в заголовку RSS." if place else "Місце не визначено.", **place))
     return rows
 
 

@@ -41,3 +41,12 @@
 #public-health{background:transparent;color:#9adfc9;border:0;text-align:left;cursor:pointer;font-size:11px;padding:4px}
 #public-health[data-warning=true]{color:#ffcc86}
 #public-health[hidden],#ai-extra[hidden],#zones-external[hidden]{display:none}
+#live-tabs[hidden],.feed-section-label[hidden]{display:none}
+#live-tabs{display:flex;gap:4px;padding:7px 9px;border-block:1px solid var(--border);background:#0d1615;flex-shrink:0}
+#live-tabs button{flex:auto;background:none;color:#b0c1bd;border:1px solid transparent;border-radius:5px;padding:7px 2px;cursor:pointer;font-size:12px}
+#live-tabs button:hover{background:#1b2e29}
+#live-tabs button[aria-pressed=true]{color:#bcf891;border-color:#486341;background:#233522}
+#live-tabs b{font:11px monospace;opacity:.85}
+.headline-card .headline{color:#e0ebe4;font:600 15px/1.4 system-ui;margin:8px 0;letter-spacing:-.2px}
+.headline-place{color:#99cdba;font-size:11px}
+.headline-card .card-source{margin-top:8px}

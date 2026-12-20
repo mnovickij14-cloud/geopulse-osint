@@ -34,7 +34,7 @@ def test_independent_free_feed(client, monkeypatch):
     assert client.get("/api/status").json()["public_live"]
     assert client.post("/api/public/refresh", headers={"Origin":"https://other.org"}).status_code == 403
     result = client.post("/api/public/refresh").json()
-    assert [s["status"] for s in result["sources"]] == ["ok", "error", "error", "error"]
+    assert [s["status"] for s in result["sources"]] == ["ok"] + ["error"] * len(live.RSS)
     assert client.post("/api/public/refresh").json() == result
     request.assert_awaited_once()
     assert len(main.db.events()) == 22
@@ -90,3 +90,21 @@ def test_weather_fallback(client,monkeypatch):
     assert data["sources"][0]["reason"] == "TimeoutError"
     assert data["sources"][-1]["count"] == 1
     assert main.db.events()[0]["source_name"] == "MET Norway"
+
+
+def test_headline_geography():
+    assert live.headline_location("Ремонт трамваїв у Києві")["location_name"] == "Київ"
+    assert live.headline_location("У Львові та в Одесі зміни руху") == {}
+    assert live.headline_location("У Київській області") == {}
+
+
+def test_headline_filters(monkeypatch):
+    import asyncio
+    now = datetime.now(timezone.utc)
+    post = dict(title="Графіки відключень у Києві", raw_text="текст",
+                source_url="https://example.org/news", published_at=now.isoformat())
+    monkeypatch.setattr(live.scraper,"fetch_source", AsyncMock(return_value=([post],{"status":"ok"})))
+    row, = asyncio.run(live.headlines(None,live.RSS[0],now))
+    assert row["summary"] == post["title"]
+    assert row["category"] == "infrastructure"
+    assert row["geocode_status"] == "area_centroid"
