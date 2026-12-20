@@ -9,13 +9,14 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23151e19'/%3E%3Cpath d='M8 21h7l4-10 5 20 4-10h5' stroke='%23bbf78f' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="/static/styles.css?v=3.0.1">
+  <link rel="stylesheet" href="/static/styles.css?v=3.0.2">
   <script src="https://cdn.tailwindcss.com" defer></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" defer></script>
   <script src="/static/gis.js?v=3.0.0" defer></script>
-  <script src="/static/app.js?v=3.0.0" defer></script>
+  <script src="/static/zones.js?v=3.0.2" defer></script>
+  <script src="/static/app.js?v=3.0.2" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#event-feed">До стрічки подій</a>
@@ -53,6 +54,7 @@
         <button id="polygon-tool" class="button secondary" aria-pressed="false">⬡ Полігон</button><button id="finish-polygon" class="button secondary" hidden>Замкнути полігон</button><button id="reset-polygon" class="button secondary" hidden>Скинути полігон</button>
         <label><input id="fence-enabled" type="checkbox" disabled>Фільтр полігону</label>
         <label><input id="heat-toggle" type="checkbox">Теплова карта (Heatmap)</label>
+        <label><input id="zones-toggle" type="checkbox">Зони контролю</label>
         <button id="gis-import-button" class="button secondary">Імпорт GeoJSON / KML</button><button id="clear-imports" class="button secondary" hidden>Очистити імпорт</button>
         <span id="polygon-stats" role="status"></span><span id="gis-notice">Шари імпорту локальні для вкладки; вони не змінюють базу подій.</span>
       </div>
@@ -73,6 +75,23 @@
         <section class="map-panel" aria-label="Інтерактивна карта подій">
           <div class="map-topbar"><div class="map-title"><span class="tiny-dot mint-bg"></span> СИТУАЦІЙНА КАРТА <span class="map-country">UKRAINE</span></div><div class="map-toolbar"><button id="fit-map" title="Показати всі події" aria-label="Показати всі події">⌖</button><button id="ruler-button" title="Виміряти відстань" aria-label="Виміряти відстань" aria-pressed="false">↔</button><button id="buffer-button" title="Буферна зона (Радіус)" aria-label="Буферна зона (Радіус)" aria-pressed="false">◎</button><button id="export-button" title="Експорт GeoJSON" aria-label="Експорт GeoJSON">↧</button></div></div>
           <div id="map"></div>
+          <section id="zones-panel" hidden aria-label="Динаміка територій">
+            <div class="zone-row">
+              <strong id="zones-origin"></strong>
+              <button id="zones-reload" type="button"></button>
+              <button id="zones-upload" type="button" title="Передати файл серверу для розрахунку без збереження">Завантажити GeoJSON</button>
+              <input type="file" hidden id="zones-file" accept=".geojson,.json">
+              <button id="zones-close" aria-label="Вимкнути зони контролю">×</button>
+            </div>
+            <div id="zones-content" hidden>
+              <div class="zone-row"><output id="zones-date" for="zones-range"></output>
+                <input type="range" min="0" step="1" id="zones-range" aria-label="Дата зрізу">
+                <span id="zones-base"></span>
+              </div>
+              <div id="zones-stats" aria-live="polite"></div>
+            </div>
+            <div id="zones-message" role="status"></div>
+          </section>
           <form id="buffer-controls" class="buffer-controls" hidden>
             <strong>Буферна зона · WGS84</strong>
             <div class="buffer-presets"><label><input type="checkbox" name="radius" value="5" checked>5 км</label><label><input type="checkbox" name="radius" value="15" checked>15 км</label><label><input type="checkbox" name="radius" value="50">50 км</label><label><input type="checkbox" name="radius" value="150">150 км</label></div>

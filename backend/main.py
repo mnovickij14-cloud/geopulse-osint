@@ -1,4 +1,5 @@
 import asyncio
+import httpx
 import json
 import hmac
 import logging
@@ -13,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import ai_analyzer, config, demo, scraper, ingestion, analytics, spatial, geometry, elevation, gis_io, correlations
+from .zones import parse_zones, demo_zones
 from .database import Database
 from .geocoder import Geocoder, to_mgrs
 from .models import BriefRequest, EventType, Mode, ScanRequest, Severity, IngestRequest, AskRequest, MeasureRequest, BufferRequest, ElevationRequest, PolygonRequest, GISImportRequest, GISExportRequest
@@ -39,7 +41,7 @@ app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="stat
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
-    if request.url.path in {'/api/ingest', '/api/ask', '/api/measure', '/api/buffer', '/api/elevation', '/api/polygon', '/api/gis/import', '/api/gis/export'}:
+    if request.url.path in {'/api/ingest', '/api/ask', '/api/measure', '/api/buffer', '/api/elevation', '/api/polygon', '/api/gis/import', '/api/gis/export', '/api/gis/zones'}:
         limit = 5_700_000 if request.url.path == '/api/ingest' else 1_200_000 if request.url.path.startswith('/api/gis/') else 64_000
         size = 0
         chunks = []
@@ -349,3 +351,42 @@ async def export_gis(body: GISExportRequest, authorization: Annotated[str | None
     return {'content':content,'format':body.format,
             'media_type':'application/vnd.google-earth.kml+xml' if body.format=='kml' else 'application/geo+json',
             'feature_count':len(data['features'])}
+
+
+@app.get("/api/zones/demo")
+def zone_samples():
+    return demo_zones()
+
+
+@app.post("/api/gis/zones")
+def zone_upload(body: dict, authorization: Annotated[str | None, Depends(authorize)]):
+    try:
+        return parse_zones(body)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/zones/source")
+async def zone_source(authorization: Annotated[str | None, Depends(authorize)]):
+    authorize_live(authorization)
+    url = config.ZONES_GEOJSON_URL
+    if not url.startswith("https://"):
+        raise HTTPException(503, "Налаштуйте ZONES_GEOJSON_URL з HTTPS.")
+    # Only the operator configures the destination. Never forward browser credentials.
+    async def download():
+        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+                content = bytearray()
+                async for chunk in response.aiter_bytes(65536):
+                    content.extend(chunk)
+                    if len(content) > 1_200_000:
+                        raise HTTPException(413, "Файл перевищує 1,2 МБ.")
+        return content
+
+    try:
+        content = await asyncio.wait_for(download(), timeout=12)
+        data = json.loads(content)
+    except (httpx.HTTPError, httpx.InvalidURL, asyncio.TimeoutError, ValueError, RecursionError):
+        raise HTTPException(502, "Не вдалося отримати GeoJSON із джерела.") from None
+    return await asyncio.to_thread(zone_upload, data, authorization)

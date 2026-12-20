@@ -206,6 +206,7 @@ async function loadEvents() {
 async function setMode(mode) {
   if (state.scanning || mode === state.mode) return;
   if (mode === "live" && !state.liveAvailable) { toast("LIVE не налаштований. Публічне DEMO працює без API-ключа."); return; }
+  closeZones();
   resetV3Mode();
   map?.stop(); map?.closePopup();
   state.mode = mode; state.events = []; state.selected = null; state.highlighted.clear(); $("#ask-result").replaceChildren(); $("#brief-content").textContent="";
@@ -478,4 +479,4 @@ async function loadCapabilities() {
 updateClock(); setInterval(updateClock, 1000);
 // Reapply time filters as events age; no implicit scraping or paid calls.
 setInterval(render, 60000);
-initMap(); initGIS(); render(); loadEvents(); loadCapabilities();
+initMap(); initGIS(); initZones(); render(); loadEvents(); loadCapabilities();

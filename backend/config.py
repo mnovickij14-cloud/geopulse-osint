@@ -20,3 +20,4 @@ APP_TOKEN = os.getenv("APP_TOKEN", "").strip()
 PUBLIC_DEMO = os.getenv("PUBLIC_DEMO", os.getenv("RENDER", "false")).lower() in {"true", "1", "yes"}
 MAX_POSTS = integer("SCAN_MAX_POSTS", 12, 1, 30)
 COOLDOWN = integer("SCAN_COOLDOWN_SECONDS", 60, 10, 3600)
+ZONES_GEOJSON_URL = os.getenv("ZONES_GEOJSON_URL", "").strip()

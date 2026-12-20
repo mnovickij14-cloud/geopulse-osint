@@ -428,12 +428,51 @@ exposure. Leaflet.heat is loaded from a pinned CDN; if unavailable, ordinary mar
 
 ### Verification and deployment
 
-Run `python -m pytest -q`, `node --check frontend/app.js` and
-`node --check frontend/gis.js`. The full suite has **90 passing tests**: all 58 existing
-checks plus 32 new cases. See `VERIFICATION.md` for mocked and real-service coverage.
+Run `python -m pytest -q`, `node --check frontend/app.js`,
+`node --check frontend/gis.js` and `node --check frontend/zones.js`. The suite has **100 passing tests**
+including the original 90 and 10 zone cases. See `VERIFICATION.md` for mocked and real-service coverage.
 
 The existing `render.yaml` remains compatible: free Python service, install from
 `requirements.txt`, start `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`, health
 check `/api/health`, public DEMO and ephemeral `/tmp` SQLite storage. Keep the service
 linked to GitHub `main` with automatic deployment enabled. Persistent storage/retention
 requires a separate hosting decision; the free demo can recreate its 12 synthetic fixtures.
+
+## Зони контролю та динаміка територій / Control zones
+
+Увімкніть **Зони контролю** на панелі ГІС. DEMO відкриває останній із трьох
+вигаданих зрізів в Атлантиці. Це тестова геометрія без прив’язки до реальних подій.
+Перетягніть повзунок або використайте клавіші зі стрілками. Колір показує статус,
+підказка — площу окремого полігона. Підсумки в км² охоплюють усі ділянки статусу.
+Δ = поточна площа мінус попередня, без проміжного округлення. На першій даті Δ немає.
+Вимкнення шару повертає попередній вид карти. Зміна режиму очищує шар.
+
+**Завантажити GeoJSON** передає файл на сервер для перевірки та обчислень без запису
+в SQLite. Використовуйте повні зрізи без перекриттів. Площі додаються, тому накладені
+ділянки будуть враховані двічі. Відсутній статус на даті означає нуль.
+Для LIVE задайте на сервері `ZONES_GEOJSON_URL` з прямою HTTPS-адресою довіреного
+відкритого файлу без перенаправлень. Діють звичайні обмеження LIVE.
+У DEMO зовнішній файл автоматично не запитується.
+
+Enable **Зони контролю** and move the date slider to compare complete snapshots.
+DEMO uses three synthetic dates via `GET /api/zones/demo`. LIVE loads the operator's
+optional HTTPS source via `GET /api/zones/source` on activation or refresh.
+File imports in either mode send JSON to `POST /api/gis/zones` for transient processing.
+The response is a chronological array of date, features, areas and signed delta
+by status. Missing statuses count as zero. The initial delta is null.
+WGS84 ellipsoidal areas exclude holes and sum disjoint parts without dissolving overlaps.
+
+Use a WGS84 FeatureCollection with closed Polygon or MultiPolygon rings in longitude,
+latitude order, ISO date, optional name and status `occupied` (red), `contested` (grey)
+or `liberated` (teal). Limits are 1,200,000 bytes, 5,000 positions overall and 500 per
+polygon, including closing positions. Use regional polygons below 85° absolute latitude.
+Split shapes crossing the antimeridian before importing.
+
+```json
+{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"date":"2025-01-01","status":"contested","name":"A"},
+   "geometry":{"type":"Polygon","coordinates":[[[-25,34],[-24,34],[-24,35],[-25,34]]]}},
+  {"type":"Feature","properties":{"date":"2025-02-01","status":"liberated","name":"A"},
+   "geometry":{"type":"Polygon","coordinates":[[[-25,34],[-24,34],[-24,35],[-25,34]]]}}
+]}
+```
