@@ -34,7 +34,7 @@ def test_independent_free_feed(client, monkeypatch):
     assert client.get("/api/status").json()["public_live"]
     assert client.post("/api/public/refresh", headers={"Origin":"https://other.org"}).status_code == 403
     result = client.post("/api/public/refresh").json()
-    assert [s["status"] for s in result["sources"]] == ["ok", "error", "error"]
+    assert [s["status"] for s in result["sources"]] == ["ok", "error", "error", "error"]
     assert client.post("/api/public/refresh").json() == result
     request.assert_awaited_once()
     assert len(main.db.events()) == 22
@@ -85,6 +85,7 @@ def test_weather_fallback(client,monkeypatch):
         row = live.weather_rows(weather(now), now)[0]
         return dict(row, source_name="MET Norway")
     monkeypatch.setattr(live, "met_city", city)
+    monkeypatch.setattr(live.asyncio, "sleep", AsyncMock())
     data = client.post("/api/public/refresh").json()
     assert data["sources"][0]["reason"] == "TimeoutError"
     assert data["sources"][-1]["count"] == 1

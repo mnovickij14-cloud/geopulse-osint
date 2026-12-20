@@ -30,7 +30,8 @@ REGIONS = dict(zip((c[0] for c in CITIES), [
 WEATHER = {"name": "Open-Meteo", "url": "https://open-meteo.com/"}
 MET = {"name":"MET Norway", "url":"https://www.met.no/en"}
 RSS = [s for s in scraper.SOURCES if s["kind"] == "rss"]
-TOPICS = {"environment": ("погод", "ожелед", "сніг", "дощ", "павод", "повін", "мороз", "еколог"),
+RSS.append({"name":"Укрінформ · регіони", "url":"https://www.ukrinform.ua/rss/rubric-regions", "kind":"rss"})
+TOPICS = {"environment": ("погод", "ожелед", "сніг", "дощ", "павод", "повін", "мороз", "еколог", "синоптик", "прогнозу", "замороз", "туман"),
           "transport": ("поїзд", "потяг", "залізниц", "автобус", "трамва"),
           "infrastructure": ("водопостач", "опален", "світл", "електр", "водогін"),
           "emergency": ("дтп", "пожеж", "рятуваль", "підтопл")}
@@ -98,9 +99,17 @@ async def met_city(client, now, place):
 
 
 async def backup(client, now):
-    # Six geographically distributed cities, one forecast per hour and city.
-    results = await asyncio.gather(*(met_city(client, now, p) for p in CITIES[:6]), return_exceptions=True)
-    rows = [r for r in results if isinstance(r, dict)]
+    # Bound concurrency and space batches to avoid bursts on the shared provider.
+    rows = []
+    for i in range(0, len(CITIES), 5):
+        batch = asyncio.gather(*(met_city(client, now, p) for p in CITIES[i:i+5]), return_exceptions=True)
+        try:
+            results = await asyncio.wait_for(batch, timeout=4)
+        except asyncio.TimeoutError:
+            continue
+        rows.extend(r for r in results if isinstance(r, dict))
+        if i+5 < len(CITIES):
+            await asyncio.sleep(.55)
     if not rows:
         raise ValueError("Forecast unavailable")
     return rows
@@ -130,6 +139,7 @@ class Feed:
         self.next_check = 0
         self.status = []
         self.checked = None
+        self.forecast = []
 
     async def refresh(self, db):
         async with self.lock:
@@ -143,7 +153,10 @@ class Feed:
                     if not results[0] or isinstance(results[0], Exception):
                         providers.append(MET)
                         try:
-                            results.append(await asyncio.wait_for(backup(client, now), 10))
+                            hour = now.replace(minute=0, second=0, microsecond=0).isoformat()
+                            if not self.forecast or self.forecast[0]["published_at"] != hour:
+                                self.forecast = await asyncio.wait_for(backup(client, now), 24)
+                            results.append(self.forecast)
                         except Exception as exc:
                             results.append(exc)
                 sources = []
