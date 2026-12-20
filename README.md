@@ -520,3 +520,5 @@ Split shapes crossing the antimeridian before importing.
    "geometry":{"type":"Polygon","coordinates":[[[-25,34],[-24,34],[-24,35],[-25,34]]]}}
 ]}
 ```
+
+Резервний прогноз для шести міст на поточну годину — [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation), CC BY 4.0. Вітер перераховано з м/с у км/год.

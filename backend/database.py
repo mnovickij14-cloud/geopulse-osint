@@ -185,12 +185,12 @@ class Database:
         cities = set()
         for entry in recent:
             event = json.loads(entry["body"])
-            if event["source_name"] == "Open-Meteo":
+            if event["source_name"] in ("Open-Meteo", "MET Norway"):
                 city = event["location_name"]
                 if city in cities:
                     continue
                 cities.add(city)
                 with self.connect() as conn:
-                    conn.execute("DELETE FROM events WHERE is_demo=0 AND source_name='Open-Meteo' AND location_name=? AND published_at<?",
-                                 (city,event["published_at"]))
+                    conn.execute("DELETE FROM events WHERE is_demo=0 AND source_name IN ('Open-Meteo','MET Norway') AND location_name=? AND (published_at<? OR (published_at=? AND source_name<>?))",
+                                 (city,event["published_at"],event["published_at"],event["source_name"]))
             self.save(event)

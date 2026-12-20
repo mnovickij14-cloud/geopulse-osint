@@ -28,6 +28,7 @@ REGIONS = dict(zip((c[0] for c in CITIES), [
     "Запорізька", "Херсонська"
 ], strict=True))
 WEATHER = {"name": "Open-Meteo", "url": "https://open-meteo.com/"}
+MET = {"name":"MET Norway", "url":"https://www.met.no/en"}
 RSS = [s for s in scraper.SOURCES if s["kind"] == "rss"]
 TOPICS = {"environment": ("погод", "ожелед", "сніг", "дощ", "павод", "повін", "мороз", "еколог"),
           "transport": ("поїзд", "потяг", "залізниц", "автобус", "трамва"),
@@ -72,6 +73,39 @@ async def weather(client, now):
     return weather_rows(response.json(), now)
 
 
+async def met_city(client, now, place):
+    city, lat, lon = place
+    response = await client.get("https://api.met.no/weatherapi/locationforecast/2.0/compact",
+                                params={"lat": lat, "lon": lon})
+    response.raise_for_status()
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    for entry in response.json()["properties"]["timeseries"]:
+        if datetime.fromisoformat(entry["time"].replace("Z", "+00:00")) != hour:
+            continue
+        values = entry["data"]["instant"]["details"]
+        temp, wind = values["air_temperature"], values["wind_speed"] * 3.6
+        if not math.isfinite(temp) or not math.isfinite(wind):
+            raise ValueError("Missing values")
+        return dict(source_name=MET["name"], source_url=MET["url"],
+                    raw_text=f"MET Norway {city} {hour.isoformat()}",
+                    summary=f"Прогноз на годину · {temp:g} °C · вітер {wind:.1f} км/год. MET Norway.",
+                    published_at=hour.isoformat(), event_type="info", category="environment",
+                    severity="medium" if wind >= 50 or temp <= -20 or temp >= 35 else "low",
+                    location_name=city, region_name=REGIONS[city], lat=lat, lon=lon,
+                    mgrs_coords=to_mgrs(lat, lon), geocode_status="area_centroid",
+                    source_note="Резервний прогноз MET Norway для міста, CC BY 4.0.")
+    raise ValueError("No forecast for current hour")
+
+
+async def backup(client, now):
+    # Six geographically distributed cities, one forecast per hour and city.
+    results = await asyncio.gather(*(met_city(client, now, p) for p in CITIES[:6]), return_exceptions=True)
+    rows = [r for r in results if isinstance(r, dict)]
+    if not rows:
+        raise ValueError("Forecast unavailable")
+    return rows
+
+
 async def headlines(client, source, now):
     posts, status = await scraper.fetch_source(client, source)
     if status["status"] == "error":
@@ -101,15 +135,25 @@ class Feed:
         async with self.lock:
             if time.monotonic() >= self.next_check:
                 now = datetime.now(timezone.utc)
-                async with httpx.AsyncClient(timeout=7) as client:
+                headers = {"User-Agent":"GeoPulse/4.0 https://github.com/mnovickij14-cloud/geopulse-osint"}
+                async with httpx.AsyncClient(timeout=9, headers=headers) as client:
                     tasks = [weather(client, now), *(headlines(client, s, now) for s in RSS)]
                     results = await asyncio.gather(*(asyncio.wait_for(t, 10) for t in tasks), return_exceptions=True)
+                    providers = [WEATHER, *RSS]
+                    if not results[0] or isinstance(results[0], Exception):
+                        providers.append(MET)
+                        try:
+                            results.append(await asyncio.wait_for(backup(client, now), 10))
+                        except Exception as exc:
+                            results.append(exc)
                 sources = []
-                for source, rows in zip([WEATHER, *RSS], results):
+                for source, rows in zip(providers, results):
                     failed = isinstance(rows, Exception)
+                    reason = ("HTTP " + str(rows.response.status_code) if isinstance(rows, httpx.HTTPStatusError)
+                              else type(rows).__name__ if failed else None)
                     if failed:
                         rows = []
-                    sources.append(dict(source, status="error" if failed else "ok" if rows else "empty",
+                    sources.append(dict(source, reason=reason, status="error" if failed else "ok" if rows else "empty",
                                         count=len(rows), latest=max((r["published_at"] for r in rows), default=None)))
                 events = [r for group in results if isinstance(group, list) for r in group]
                 await asyncio.to_thread(db.store_public, events)

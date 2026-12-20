@@ -295,9 +295,9 @@ async function showSources() {
     for (const source of [...data.civil_sources, ...data.sources.map(s=>({...s,name:"AI · "+s.name}))]) {
       const row = el("div", "source-row"), name = el("div", "", source.name);
       name.append(sourceLink(source.url, source.url));
-      row.append(name, el("span", `source-status ${source.status}`, `${names[source.status] || source.status} · ${source.count} ${source.latest || ""}`)); container.append(row);
+      row.append(name, el("span", `source-status ${source.status}`, `${names[source.status] || source.status} · ${source.count} ${source.reason || source.latest || ""}`)); container.append(row);
     }
-    container.append(el("div", "system-detail", `Claude: ${data.ai_configured ? "ключ налаштовано (дійсність не перевірена)" : "ключ не налаштовано"}\nМодель: ${data.model}\nГеокодування: Nominatim, кеш, приблизний центр місцевості.\nВідкрита вкладка LIVE оновлюється кожні 10 хв. Погода © Open-Meteo (CC BY 4.0). Порожньо означає відсутність свіжих збігів. Claude запускається вручну.`));
+    container.append(el("div", "system-detail", `Claude: ${data.ai_configured ? "ключ налаштовано (дійсність не перевірена)" : "ключ не налаштовано"}\nМодель: ${data.model}\nГеокодування: Nominatim, кеш, приблизний центр місцевості.\nВідкрита вкладка LIVE оновлюється кожні 10 хв. Погода © Open-Meteo / MET Norway (CC BY 4.0). Порожньо означає відсутність свіжих збігів. Claude запускається вручну.`));
     container.lastChild.style.whiteSpace = "pre-line";
   } catch (error) { container.textContent = error.message; }
 }

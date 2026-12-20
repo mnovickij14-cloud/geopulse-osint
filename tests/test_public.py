@@ -72,3 +72,20 @@ def test_offline_archive(client,monkeypatch):
     main.db.store_public(live.weather_rows(weather(now),now)[:1])
     assert main.db.archive_status == "offline"
     assert len(main.db.events()) == 1
+
+
+def test_weather_fallback(client,monkeypatch):
+    monkeypatch.setattr(config, "ARCHIVE_URL", "")
+    monkeypatch.setattr(main, "public_feed", live.Feed())
+    monkeypatch.setattr(live, "weather", AsyncMock(side_effect=TimeoutError()))
+    monkeypatch.setattr(live, "headlines", AsyncMock(return_value=[]))
+    async def city(client, now, place):
+        if place != live.CITIES[0]:
+            raise ValueError
+        row = live.weather_rows(weather(now), now)[0]
+        return dict(row, source_name="MET Norway")
+    monkeypatch.setattr(live, "met_city", city)
+    data = client.post("/api/public/refresh").json()
+    assert data["sources"][0]["reason"] == "TimeoutError"
+    assert data["sources"][-1]["count"] == 1
+    assert main.db.events()[0]["source_name"] == "MET Norway"
