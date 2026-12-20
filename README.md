@@ -1,8 +1,52 @@
-# GeoPulse OSINT 3.0
+# GeoPulse OSINT 4.0
 
 **Public-source news → Claude extraction → approximate geocoding → a dark geospatial dashboard.**
 
 A local-first portfolio MVP built with Python, FastAPI, SQLite, Anthropic Claude, Nominatim and Leaflet. English documentation is followed by Ukrainian instructions.
+
+## 4.0 · Публічний LIVE та архів громад
+
+**LIVE → ОНОВИТИ LIVE** працює без ключа, токена і викликів Claude. DEMO залишається
+початковим режимом. Для даних про громади увімкніть **Громади · архів статусів** у LIVE.
+Панель джерел показує час перевірки, останній час даних і помилки. Модель погоди
+для 22 центрів міст не є офіційною системою оповіщення. Порогові позначки спрацьовують
+для грози, крижаної мряки або дощу, вітру від 50 км/год, температури від +35 або до −20 °C.
+Новини відбираються за словами у заголовках двох RSS і не отримують вигаданих координат.
+Кнопка Claude оплачується окремо за умовами API. Оновлення кожні 10 хвилин працює,
+поки відкрита видима вкладка LIVE. Фоновий збір при вимкненому Render не виконується.
+
+**Архів громад** містить дев’ять історичних зрізів за [переліком №376 зі змінами
+№2291 від 24.10.2026](https://dp-reintegration.gov.ua/api/media/file/Перелік-від-24-жовтня-2026-р.-%20№2291-1.pdf).
+Межі [OCHA Ukraine / HDX, CC BY-IGO](https://data.humdata.org/dataset/cod-ab-ukr)
+спрощені для відображення. Площі взято з поля area_sqkm первинного набору.
+Колір означає наявність хоча б одного коду з чинним на вибрану дату записом про
+тимчасову окупацію. Площа всіх таких громад не визначає площі окупації чи лінії фронту.
+Порожнє місце не означає відсутності ризику. 6814 із 6817 записів зіставлено за
+першими 9 символами КАТОТТГ. Три винятки — Прип’ять, Чорнобиль, Севастополь.
+Кінцеву дату враховано включно. Зрізи ретроспективні, межі фіксовані для всіх дат.
+Публікацію нової редакції перевіряє людина. Це не автоматичне оновлення переліку.
+
+## 4.0 · Free sources and persistence
+
+POST /api/public/refresh polls [Open-Meteo](https://open-meteo.com/) (CC BY 4.0),
+Ukrinform and Suspilne. A single worker shares a ten-minute cache across clients.
+No automatic paid calls. The status field public_live indicates public access,
+live_enabled still describes protected AI availability. Weather flags are heuristic.
+The administrative graph counts communities with listed codes, using a static
+historical register, not current control. Rebuild from the cited edition and HDX
+GeoJSON ZIP with PyMuPDF and Shapely in a separate environment via
+`python scripts/build_register.py order.pdf ukr_admin_boundaries.geojson.zip`.
+Review the dates, source schema, unmatched codes and tests before changing editions.
+
+SQLite retains a rolling 30-day public history on local disk. To persist the public
+feed across Render redeploys, set GEOPULSE_POSTGRES_URL to a private PostgreSQL
+connection string in Environment, with TLS for remote hosts and table creation rights.
+The optional mirror uses geopulse_public, inserts idempotently, restores the last
+30 days on first successful refresh and retries failed transfers on later polls.
+The remote table has no automatic expiry. Only public weather and filtered RSS
+records are mirrored. Manual reports, AI and demo records remain SQLite-only.
+On ephemeral hosts unsynced records can still be lost. Check archive in /api/status
+after refreshing. Values are sqlite, postgres or offline.
 
 ## Version 3.0 — civil spatial analytics
 
@@ -29,13 +73,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env
-# Add your Anthropic API key to .env for LIVE mode.
+# Add your Anthropic API key to .env for optional AI mode.
 python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Open **http://127.0.0.1:8000**. The dashboard defaults to **DEMO** and is populated automatically with 12 clearly labeled synthetic fixtures, including one deliberately unlocated record. Demo mode requires no API key, scraping or geocoder calls; MGRS conversion and the demo brief run locally. Startup and explicit demo scans are idempotent. Stale synthetic timestamps are refreshed on demo reads so the portfolio remains populated; live timestamps are never changed.
 
-For real data, configure `ANTHROPIC_API_KEY`, restart the server, select **LIVE**, and click **RUN AI SCAN**. Your own key and API credits are required; a chat subscription does not supply API credits. Live mode never silently substitutes demo records. API docs: **http://127.0.0.1:8000/docs**.
+For optional paid AI extraction, configure `ANTHROPIC_API_KEY`, restart the server, select **LIVE**, and click **Сканування Claude**. Your own key and API credits are required; a chat subscription does not supply API credits. Live mode never silently substitutes demo records. API docs: **http://127.0.0.1:8000/docs**.
 
 ## Architecture
 
@@ -150,7 +194,7 @@ uvicorn backend.main:app --host 0.0.0.0 --port $PORT
 
 ### Optional authenticated LIVE mode
 
-For local LIVE, set `ANTHROPIC_API_KEY` in your ignored `.env` and restart. On Render, add `ANTHROPIC_API_KEY` and a separate strong `APP_TOKEN` through **Environment**, leaving `PUBLIC_DEMO=true`. Both are required to enable LIVE there. Enter only APP_TOKEN through the dashboard access settings; the Anthropic key stays server-side. LIVE scan/brief requests require the bearer token. Public DEMO remains usable without it. Even if a key is accidentally configured without a token, public LIVE requests fail closed before scraping or Claude calls. Status reports whether LIVE is available; the browser disables its mode button otherwise.
+For local AI, set `ANTHROPIC_API_KEY` in your ignored `.env` and restart. On Render, add `ANTHROPIC_API_KEY` and a separate strong `APP_TOKEN` through **Environment**, leaving `PUBLIC_DEMO=true`. Both are required to enable LIVE there. Enter only APP_TOKEN through the dashboard access settings; the Anthropic key stays server-side. LIVE scan/brief requests require the bearer token. Public DEMO remains usable without it. Even if a key is accidentally configured without a token, public LIVE requests fail closed before scraping or Claude calls. Status reports whether LIVE is available; the browser disables its mode button otherwise.
 
 Read endpoints expose stored records and source excerpts. The bearer token protects paid actions, not confidential read access. Use separate private hosting/authentication if storing private information.
 
@@ -179,7 +223,7 @@ References: [FastAPI](https://fastapi.tiangolo.com/), [Claude models](https://pl
 3. Установіть бібліотеки: `python -m pip install -r requirements.txt`.
 4. Якщо `.env` відсутній, скопіюйте `.env.example` у `.env`. Для реального режиму додайте власний `ANTHROPIC_API_KEY` та перевірте доступність `ANTHROPIC_MODEL` у вашому акаунті.
 5. Запустіть `python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000`.
-6. Відкрийте http://127.0.0.1:8000. **DEMO** одразу показує 12 синтетичних записів; ключ не потрібен. Для відкритих джерел оберіть **LIVE → RUN AI SCAN**.
+6. Відкрийте http://127.0.0.1:8000. **DEMO** одразу показує 12 синтетичних записів; ключ не потрібен. Для відкритих джерел оберіть **LIVE → ОНОВИТИ LIVE**.
 
 ### Що працює
 
@@ -343,7 +387,7 @@ for actual execution results and the distinction between mocked and live API ver
 3. Оберіть категорію, нейтральний SVG-стиль, буферну зону або багатоточкову лінійку.
 4. В AI-зведенні поставте запитання. DEMO відповість локально, LIVE — через Claude.
    Посилання [#ID] показують реальні записи вибірки та підсвічують їх на карті.
-5. Для LIVE потрібні наявні серверні налаштування ключа/токена. DEMO не розпізнає
+5. Для AI у LIVE потрібні наявні серверні налаштування ключа/токена. DEMO не розпізнає
    зображення і не витрачає баланс. Точні цифри координат не роблять джерело достовірним.
 
 
@@ -450,13 +494,13 @@ requires a separate hosting decision; the free demo can recreate its 12 syntheti
 **Завантажити GeoJSON** передає файл на сервер для перевірки та обчислень без запису
 в SQLite. Використовуйте повні зрізи без перекриттів. Площі додаються, тому накладені
 ділянки будуть враховані двічі. Відсутній статус на даті означає нуль.
-Для LIVE задайте на сервері `ZONES_GEOJSON_URL` з прямою HTTPS-адресою довіреного
+Для додаткового зовнішнього шару LIVE задайте на сервері `ZONES_GEOJSON_URL` з прямою HTTPS-адресою довіреного
 відкритого файлу без перенаправлень. Діють звичайні обмеження LIVE.
 У DEMO зовнішній файл автоматично не запитується.
 
 Enable **Зони контролю** and move the date slider to compare complete snapshots.
-DEMO uses three synthetic dates via `GET /api/zones/demo`. LIVE loads the operator's
-optional HTTPS source via `GET /api/zones/source` on activation or refresh.
+DEMO uses three synthetic dates via `GET /api/zones/demo`. The GeoJSON URL button loads the operator's
+optional HTTPS source via `GET /api/zones/source` on demand.
 File imports in either mode send JSON to `POST /api/gis/zones` for transient processing.
 The response is a chronological array of date, features, areas and signed delta
 by status. Missing statuses count as zero. The initial delta is null.

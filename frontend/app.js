@@ -12,7 +12,7 @@ const TYPES = {
 };
 const SEVERITY = {high: "ВИСОКА", medium: "СЕРЕДНЯ", low: "НИЗЬКА"};
 const state = {mode: "demo", events: [], filtered: [], type: "", severity: "", hours: 24,
-  search: "", selected: null, token: "", scanning: false, liveAvailable: false, coordinateSystem: "WGS84", ruler: false, category: "", markerStyle: "svg", highlighted: new Set(), buffer: false};
+  search: "", selected: null, token: "", scanning: false, liveAvailable: true, coordinateSystem: "WGS84", ruler: false, category: "", markerStyle: "svg", highlighted: new Set(), buffer: false};
 let map, markers, measureLayer, bufferLayer, measurePoints = [], coordinateTimer, coordinateVersion = 0, loadVersion = 0;
 const markerLookup = new Map();
 const el = (tag, className, text) => {
@@ -205,20 +205,51 @@ async function loadEvents() {
 }
 async function setMode(mode) {
   if (state.scanning || mode === state.mode) return;
-  if (mode === "live" && !state.liveAvailable) { toast("LIVE не налаштований. Публічне DEMO працює без API-ключа."); return; }
+  civilRequest?.abort();
+  $("#public-health").hidden = mode !== "live";
+  $("#ai-extra").hidden = mode !== "live" || !state.aiEnabled;
+  $("#zones-label").textContent = mode === "demo" ? "Зони контролю" : "Громади · архів статусів";
   closeZones();
   resetV3Mode();
   map?.stop(); map?.closePopup();
   state.mode = mode; state.events = []; state.selected = null; state.highlighted.clear(); $("#ask-result").replaceChildren(); $("#brief-content").textContent="";
   $$("[data-mode]").forEach(b => b.classList.toggle("selected", b.dataset.mode === mode));
-  $("#scan-label").textContent = mode === "demo" ? "RUN DEMO SCAN" : "RUN AI SCAN";
+  $("#scan-label").textContent = mode === "demo" ? "RUN DEMO SCAN" : "ОНОВИТИ LIVE";
   $("#feed-footer-text").textContent = mode === "demo" ? "DEMO · вигадані повідомлення" : "LIVE · публічні повідомлення, не верифіковані";
   const badge = $("#map-mode-badge"); badge.classList.toggle("live", mode === "live");
   badge.replaceChildren(el("i", `tiny-dot ${mode === "demo" ? "amber" : "mint"}-bg`),
     document.createTextNode(mode === "demo" ? "DEMO DATA" : "PUBLIC SOURCES"),
     el("span", "", mode === "demo" ? "НЕ РЕАЛЬНІ ПОДІЇ" : "ПОТРЕБУЄ ПЕРЕВІРКИ"));
-  render(); await loadEvents();
+  render();
+  if (mode === "live") {
+    loadEvents();
+    await refreshCivil();
+  } else await loadEvents();
 }
+let civilRequest;
+async function refreshCivil() {
+  if (state.mode !== "live" || state.scanning) return;
+  civilRequest?.abort();
+  const {signal} = civilRequest = new AbortController();
+  const badge = $("#public-health");
+  badge.textContent = "Перевіряю джерела…";
+  try {
+    const data = await api("/api/public/refresh", {}, signal);
+    if (signal.aborted) return;
+    const failed = data.sources.filter(s => s.status === "error");
+    const count = data.sources.reduce((n,s)=>n+s.count,0);
+    badge.dataset.warning = Boolean(failed.length || !count || data.archive==="offline");
+    badge.textContent = "Джерела · " + utcTime(data.checked) + " UTC · " +
+      (count ? data.sources.map(s=>s.name+" "+(s.status==="error"?"⚠":s.count)).join(" · ") : "Немає свіжих даних · показано кеш") +
+      (data.archive==="offline" ? " · архів офлайн" : "");
+  } catch (error) {
+    if (signal.aborted) return;
+    badge.dataset.warning = "true";
+    badge.textContent = "Помилка оновлення · показано кеш · " + error.message;
+  }
+  if (!signal.aborted && state.mode==="live") await loadEvents();
+}
+
 async function runScan() {
   if (state.scanning) return;
   state.scanning = true;
@@ -237,7 +268,7 @@ async function runScan() {
   finally {
     state.scanning = false; $("#scan-button").disabled = false; $("#demo-button").disabled = false;
     $$("[data-mode]").forEach(b => b.disabled = b.dataset.mode === "live" && !state.liveAvailable); $("#scan-icon").classList.remove("spinning");
-    $("#scan-label").textContent = state.mode === "demo" ? "RUN DEMO SCAN" : "RUN AI SCAN";
+    $("#scan-label").textContent = state.mode === "demo" ? "RUN DEMO SCAN" : "ОНОВИТИ LIVE";
   }
 }
 async function showBrief() {
@@ -259,12 +290,14 @@ async function showSources() {
   try {
     const data = await api("/api/status"); container.replaceChildren();
     const names = {ok: "ДОСТУПНЕ", empty: "ПОРОЖНЬО", error: "НЕДОСТУПНЕ", not_scanned: "НЕ ПЕРЕВІРЕНО"};
-    for (const source of data.sources) {
+    const archive = {postgres:"PostgreSQL", sqlite:"SQLite · тимчасово на Render", offline:"PostgreSQL недоступний, локальна черга"};
+    container.append(el("p","", "Публічний LIVE · " + (data.checked || "ще не перевірено") + " · " + archive[data.archive]));
+    for (const source of [...data.civil_sources, ...data.sources.map(s=>({...s,name:"AI · "+s.name}))]) {
       const row = el("div", "source-row"), name = el("div", "", source.name);
       name.append(sourceLink(source.url, source.url));
-      row.append(name, el("span", `source-status ${source.status}`, `${names[source.status] || source.status} · ${source.count}`)); container.append(row);
+      row.append(name, el("span", `source-status ${source.status}`, `${names[source.status] || source.status} · ${source.count} ${source.latest || ""}`)); container.append(row);
     }
-    container.append(el("div", "system-detail", `Claude: ${data.ai_configured ? "ключ налаштовано (дійсність не перевірена)" : "ключ не налаштовано"}\nМодель: ${data.model}\nГеокодування: Nominatim, кеш, приблизний центр місцевості.\nДжерела перевіряються під час реального сканування. Автооновлення не ввімкнено.`));
+    container.append(el("div", "system-detail", `Claude: ${data.ai_configured ? "ключ налаштовано (дійсність не перевірена)" : "ключ не налаштовано"}\nМодель: ${data.model}\nГеокодування: Nominatim, кеш, приблизний центр місцевості.\nВідкрита вкладка LIVE оновлюється кожні 10 хв. Погода © Open-Meteo (CC BY 4.0). Порожньо означає відсутність свіжих збігів. Claude запускається вручну.`));
     container.lastChild.style.whiteSpace = "pre-line";
   } catch (error) { container.textContent = error.message; }
 }
@@ -434,14 +467,18 @@ $("#ask-form").addEventListener("submit",async e=>{
   }catch(error){if(mode===state.mode)result.textContent=error.message;}finally{$("#ask-submit").disabled=false;}
 });
 
-$("#scan-button").addEventListener("click", runScan);
+$("#scan-button").addEventListener("click", () => state.mode === "live" ? refreshCivil() : runScan());
+$("#ai-extra").addEventListener("click", () => { if (state.mode === "live") runScan(); });
+$("#public-health").addEventListener("click",showSources);
+setInterval(() => { if (!document.hidden) refreshCivil(); },600000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshCivil(); });
 $("#demo-button").addEventListener("click", runScan);
 $("#brief-button").addEventListener("click", showBrief);
 $("#nav-brief").addEventListener("click", showBrief);
 $("#nav-sources").addEventListener("click", showSources);
 $("#nav-settings").addEventListener("click", () => openDialog("#settings-dialog"));
 $("#nav-map").addEventListener("click", () => $(".map-panel").scrollIntoView({behavior: "smooth"}));
-$("#refresh-button").addEventListener("click", loadEvents);
+$("#refresh-button").addEventListener("click", () => state.mode === "live" ? refreshCivil() : loadEvents());
 $("#fit-map").addEventListener("click", fitMap);
 $("#ruler-button").addEventListener("click", () => { if (map) toggleRuler(); else toast("Карта недоступна.", true); });
 $("#export-button").addEventListener("click", exportGeoJSON);
@@ -470,11 +507,14 @@ function updateClock() { $("#clock").textContent = `${new Date().toLocaleTimeStr
 async function loadCapabilities() {
   try {
     const data = await api("/api/status");
-    state.liveAvailable = data.live_enabled === true;
-  } catch { state.liveAvailable = false; }
+    state.liveAvailable = data.public_live === true;
+    state.aiEnabled = data.live_enabled;
+    state.zoneSource = data.zone_source;
+    $("#ai-extra").hidden = state.mode !== "live" || !state.aiEnabled;
+  } catch { state.liveAvailable = true; }
   const liveButton = $("[data-mode=live]");
   liveButton.disabled = state.scanning || !state.liveAvailable;
-  liveButton.title = state.liveAvailable ? "LIVE запити можуть потребувати APP_TOKEN" : "DEMO працює без ключа; LIVE має налаштувати адміністратор";
+  liveButton.title = state.liveAvailable ? "Публічні джерела без Claude" : "DEMO працює без ключа; LIVE має налаштувати адміністратор";
 }
 updateClock(); setInterval(updateClock, 1000);
 // Reapply time filters as events age; no implicit scraping or paid calls.

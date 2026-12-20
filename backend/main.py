@@ -14,12 +14,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import ai_analyzer, config, demo, scraper, ingestion, analytics, spatial, geometry, elevation, gis_io, correlations
+from .public_live import Feed
 from .zones import parse_zones, demo_zones
 from .database import Database
 from .geocoder import Geocoder, to_mgrs
 from .models import BriefRequest, EventType, Mode, ScanRequest, Severity, IngestRequest, AskRequest, MeasureRequest, BufferRequest, ElevationRequest, PolygonRequest, GISImportRequest, GISExportRequest
 
 log = logging.getLogger("geopulse")
+public_feed = Feed()
 db = Database(config.DB_PATH)
 geocoder = Geocoder(db)
 scan_lock, brief_lock = asyncio.Lock(), asyncio.Lock()
@@ -35,7 +37,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoPulse OSINT", version="3.0.0", lifespan=lifespan)
+app = FastAPI(title="GeoPulse OSINT", version="4.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="static")
 
 
@@ -93,7 +95,8 @@ def index():
 
 @app.get("/api/status")
 def status():
-    return {"app": "GeoPulse OSINT", "version": "3.0.0", "ai_configured": bool(config.API_KEY),
+    return {"app": "GeoPulse OSINT", "version": "4.0.0", "public_live": True, "zone_source": bool(config.ZONES_GEOJSON_URL),
+            "civil_sources": public_feed.status, "checked": public_feed.checked, "archive": db.archive_status, "ai_configured": bool(config.API_KEY),
             "public_demo": config.PUBLIC_DEMO,
             "live_enabled": bool(config.API_KEY) and (not config.PUBLIC_DEMO or bool(config.APP_TOKEN)),
             "model": config.MODEL, "token_required": bool(config.APP_TOKEN), "sources": source_status,
@@ -390,3 +393,10 @@ async def zone_source(authorization: Annotated[str | None, Depends(authorize)]):
     except (httpx.HTTPError, httpx.InvalidURL, asyncio.TimeoutError, ValueError, RecursionError):
         raise HTTPException(502, "Не вдалося отримати GeoJSON із джерела.") from None
     return await asyncio.to_thread(zone_upload, data, authorization)
+
+
+
+
+@app.post("/api/public/refresh")
+async def public_refresh(authorization: Annotated[str | None, Depends(authorize)]):
+    return await public_feed.refresh(db)

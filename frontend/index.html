@@ -9,14 +9,14 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23151e19'/%3E%3Cpath d='M8 21h7l4-10 5 20 4-10h5' stroke='%23bbf78f' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="/static/styles.css?v=3.0.2">
+  <link rel="stylesheet" href="/static/styles.css?v=4.0.0">
   <script src="https://cdn.tailwindcss.com" defer></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" defer></script>
   <script src="/static/gis.js?v=3.0.0" defer></script>
-  <script src="/static/zones.js?v=3.0.2" defer></script>
-  <script src="/static/app.js?v=3.0.2" defer></script>
+  <script src="/static/zones.js?v=4.0.0" defer></script>
+  <script src="/static/app.js?v=4.0.0" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#event-feed">До стрічки подій</a>
@@ -54,8 +54,10 @@
         <button id="polygon-tool" class="button secondary" aria-pressed="false">⬡ Полігон</button><button id="finish-polygon" class="button secondary" hidden>Замкнути полігон</button><button id="reset-polygon" class="button secondary" hidden>Скинути полігон</button>
         <label><input id="fence-enabled" type="checkbox" disabled>Фільтр полігону</label>
         <label><input id="heat-toggle" type="checkbox">Теплова карта (Heatmap)</label>
-        <label><input id="zones-toggle" type="checkbox">Зони контролю</label>
+        <label><input id="zones-toggle" type="checkbox"><span id="zones-label">Зони контролю</span></label>
         <button id="gis-import-button" class="button secondary">Імпорт GeoJSON / KML</button><button id="clear-imports" class="button secondary" hidden>Очистити імпорт</button>
+        <button class="button secondary" id="ai-extra" hidden>✧ Сканування Claude</button>
+        <button id="public-health" type="button" hidden></button>
         <span id="polygon-stats" role="status"></span><span id="gis-notice">Шари імпорту локальні для вкладки; вони не змінюють базу подій.</span>
       </div>
       <section class="monitor" aria-label="Карта та стрічка">
@@ -79,6 +81,7 @@
             <div class="zone-row">
               <strong id="zones-origin"></strong>
               <button id="zones-reload" type="button"></button>
+              <button id="zones-external" type="button" hidden>GeoJSON з URL</button>
               <button id="zones-upload" type="button" title="Передати файл серверу для розрахунку без збереження">Завантажити GeoJSON</button>
               <input type="file" hidden id="zones-file" accept=".geojson,.json">
               <button id="zones-close" aria-label="Вимкнути зони контролю">×</button>
@@ -88,7 +91,9 @@
                 <input type="range" min="0" step="1" id="zones-range" aria-label="Дата зрізу">
                 <span id="zones-base"></span>
               </div>
+              <svg id="zones-history" viewBox="0 0 300 36" fill="none" stroke-width="1.6" aria-label="Динаміка за зрізами"></svg>
               <div id="zones-stats" aria-live="polite"></div>
+              <div id="zones-note" hidden><a href="https://dp-reintegration.gov.ua/api/media/file/Перелік-від-24-жовтня-2026-р.-%20№2291-1.pdf" target="_blank" rel="noopener">Перелік на 24.10.2026</a> · графік кількості громад із записами про окупацію. Зафарбовано всю громаду навіть для одного коду. Це площа громад, не площа окупації. Без Прип’яті, Чорнобиля й Севастополя. Межі <a href="https://data.humdata.org/dataset/cod-ab-ukr" target="_blank" rel="noopener">OCHA Ukraine / HDX · CC BY-IGO</a>.</div>
             </div>
             <div id="zones-message" role="status"></div>
           </section>
@@ -113,7 +118,7 @@
         <label class="profile-sample">Зразок профілю<input id="profile-sample" type="range" min="0" max="27" value="0"><output id="profile-readout"></output></label>
         <p id="profile-attribution"></p><p id="profile-limitations"></p>
       </section>
-      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v3.0.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
+      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v4.0.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
     </main>
   </div>
   <div id="toast-region" role="status" aria-live="polite"></div>

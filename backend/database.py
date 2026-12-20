@@ -167,3 +167,30 @@ class Database:
         with self.connect() as conn:
             conn.execute("INSERT OR REPLACE INTO geocache VALUES (?,?,?)",
                          (query, json.dumps(result) if result else None, utcnow()))
+
+    archive_status = "sqlite"
+
+    def store_public(self, rows):
+        """Keep one current weather marker per city and a rolling archive for history."""
+        from . import archive
+        with self.connect() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS public_history (key TEXT PRIMARY KEY, stamp TEXT, body TEXT)")
+            conn.executemany("INSERT OR IGNORE INTO public_history VALUES (?,?,?)",
+                             [(text_hash(r["raw_text"]), r["published_at"], json.dumps(r)) for r in rows])
+            conn.execute("DELETE FROM public_history WHERE stamp < ?", ((datetime.now(timezone.utc)-timedelta(days=30)).isoformat(),))
+        self.archive_status = archive.sync(self)
+        with self.connect() as conn:
+            recent = conn.execute("SELECT body FROM public_history WHERE stamp>=? ORDER BY stamp DESC",
+                                  ((datetime.now(timezone.utc)-timedelta(hours=48)).isoformat(),)).fetchall()
+        cities = set()
+        for entry in recent:
+            event = json.loads(entry["body"])
+            if event["source_name"] == "Open-Meteo":
+                city = event["location_name"]
+                if city in cities:
+                    continue
+                cities.add(city)
+                with self.connect() as conn:
+                    conn.execute("DELETE FROM events WHERE is_demo=0 AND source_name='Open-Meteo' AND location_name=? AND published_at<?",
+                                 (city,event["published_at"]))
+            self.save(event)

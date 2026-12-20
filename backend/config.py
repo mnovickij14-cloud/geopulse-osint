@@ -21,3 +21,5 @@ PUBLIC_DEMO = os.getenv("PUBLIC_DEMO", os.getenv("RENDER", "false")).lower() in 
 MAX_POSTS = integer("SCAN_MAX_POSTS", 12, 1, 30)
 COOLDOWN = integer("SCAN_COOLDOWN_SECONDS", 60, 10, 3600)
 ZONES_GEOJSON_URL = os.getenv("ZONES_GEOJSON_URL", "").strip()
+
+ARCHIVE_URL = os.getenv("GEOPULSE_POSTGRES_URL", "").strip()

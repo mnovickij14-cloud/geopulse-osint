@@ -35,3 +35,9 @@
 #zones-stats div{border-left:3px solid;padding-left:7px;overflow-wrap:anywhere;min-width:0;color:#acbeb9}
 #zones-stats strong{display:block;margin:3px 0;color:#fff;font-size:clamp(11px,1vw,14px)}
 #zones-message:not(:empty){padding-top:8px;color:#ffd187}
+#zones-history{width:100%;height:36px;margin:4px 0 8px;background:#ffffff05}
+#zones-note{margin-top:8px;line-height:1.45;color:#c0ccc9}
+#zones-note a{color:#8edaff}
+#public-health{background:transparent;color:#9adfc9;border:0;text-align:left;cursor:pointer;font-size:11px;padding:4px}
+#public-health[data-warning=true]{color:#ffcc86}
+#public-health[hidden],#ai-extra[hidden],#zones-external[hidden]{display:none}
