@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoPulse OSINT", version="4.1.0", lifespan=lifespan)
+app = FastAPI(title="GeoPulse OSINT", version="5.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.ROOT / "frontend"), name="static")
 
 

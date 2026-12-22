@@ -1,4 +1,13 @@
-# GeoPulse OSINT 4.1
+# GeoPulse OSINT 5.0
+
+## 3D Аналітика · 3D viewer
+
+На панелі карти відкрийте **3D Аналітика**, виберіть Львів або наблизьте центр карти кнопкою **До будинків**. Затисніть праву кнопку миші для нахилу та повороту. Для огляду рельєфу виберіть Говерлу. Повернення до 2D зберігає положення карти й фільтри.
+
+**Запис відео** запускає обліт (30 с). Зупиніть запис, щоб завантажити відео без звуку (автозупинка через 60 с). Є експорт PNG. Для порівняння виберіть одночасно два вже суміщені знімки PNG, JPEG або WebP до 15 МБ кожен. Повзунок відкриває частини знімків локально у браузері. Автоматичного розпізнавання пошкоджень немає.
+
+The independent MapLibre GL JS viewer loads on demand and requires WebGL 2, unpkg, OpenFreeMap Liberty and Mapzen Terrarium tiles on AWS. Map providers receive tile requests for the viewed area. Buildings at zoom 14+ use approximate OSM geometry and heights, without facade textures or satellite imagery. Coverage varies. No API key or database migration is needed. PNG and silent WebM/MP4 capture include map credits. Recording depends on browser MediaRecorder support. Local photo comparison does not upload, align or georeference files. The 2D layers remain in Leaflet.
+
 
 **Public-source news → Claude extraction → approximate geocoding → a dark geospatial dashboard.**
 

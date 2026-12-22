@@ -16,7 +16,9 @@
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" defer></script>
   <script src="/static/gis.js?v=3.0.0" defer></script>
   <script src="/static/zones.js?v=4.0.0" defer></script>
-  <script src="/static/app.js?v=4.1.0" defer></script>
+  <script src="/static/app.js?v=5.0.0" defer></script>
+  <link rel="stylesheet" href="/static/scene.css">
+  <script src="/static/scene.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#event-feed">До стрічки подій</a>
@@ -31,7 +33,7 @@
   </aside>
   <div class="workspace">
     <header class="topbar">
-      <div class="wordmark">GEOPULSE<span class="version">OSINT / 04</span></div>
+      <div class="wordmark">GEOPULSE<span class="version">OSINT / 05</span></div>
       <nav class="breadcrumb" aria-label="Поточна сторінка">Робочий простір <span>/</span> <strong>Моніторинг ситуації</strong></nav>
       <div class="header-right"><span class="connection"><i></i> CRISIS MONITOR</span><span class="clock" id="clock">--:--:-- UTC</span></div>
     </header>
@@ -80,7 +82,7 @@
           <div class="feed-footer"><i class="tiny-dot amber-bg"></i><span id="feed-footer-text">DEMO · вигадані повідомлення</span></div>
         </aside>
         <section class="map-panel" aria-label="Інтерактивна карта подій">
-          <div class="map-topbar"><div class="map-title"><span class="tiny-dot mint-bg"></span> СИТУАЦІЙНА КАРТА <span class="map-country">UKRAINE</span></div><div class="map-toolbar"><button id="fit-map" title="Показати всі події" aria-label="Показати всі події">⌖</button><button id="ruler-button" title="Виміряти відстань" aria-label="Виміряти відстань" aria-pressed="false">↔</button><button id="buffer-button" title="Буферна зона (Радіус)" aria-label="Буферна зона (Радіус)" aria-pressed="false">◎</button><button id="export-button" title="Експорт GeoJSON" aria-label="Експорт GeoJSON">↧</button></div></div>
+          <div class="map-topbar"><div class="map-title"><span class="tiny-dot mint-bg"></span> СИТУАЦІЙНА КАРТА <span class="map-country">UKRAINE</span></div><div class="map-toolbar"><button id="open-scene" aria-haspopup="dialog">3D <span>Аналітика</span></button><button id="fit-map" title="Показати всі події" aria-label="Показати всі події">⌖</button><button id="ruler-button" title="Виміряти відстань" aria-label="Виміряти відстань" aria-pressed="false">↔</button><button id="buffer-button" title="Буферна зона (Радіус)" aria-label="Буферна зона (Радіус)" aria-pressed="false">◎</button><button id="export-button" title="Експорт GeoJSON" aria-label="Експорт GeoJSON">↧</button></div></div>
           <div id="map"></div>
           <section id="zones-panel" hidden aria-label="Динаміка територій">
             <div class="zone-row">
@@ -123,7 +125,7 @@
         <label class="profile-sample">Зразок профілю<input id="profile-sample" type="range" min="0" max="27" value="0"><output id="profile-readout"></output></label>
         <p id="profile-attribution"></p><p id="profile-limitations"></p>
       </section>
-      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v4.1.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
+      <footer class="statusbar"><span><i class="tiny-dot mint-bg"></i> GEOPULSE ENGINE <span class="muted">v5.0.0</span></span><span>Не є системою оповіщення · Перевіряйте першоджерела</span><span id="last-updated">Оновлення: —</span></footer>
     </main>
   </div>
   <div id="toast-region" role="status" aria-live="polite"></div>
@@ -151,5 +153,38 @@
   </dialog>
 <dialog id="gis-import-dialog" aria-labelledby="gis-import-title"><div class="dialog-header"><h2 id="gis-import-title">Імпорт GeoJSON / KML</h2><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><p class="dialog-subtitle">WGS84: Point, LineString, Polygon та Multi-геометрії. До 1 МБ, 500 об’єктів і 10000 координат. Шар не зберігається у SQLite та не бере участі в AI/Heatmap. Вміст надсилається серверу для перевірки; не додавайте конфіденційні дані.</p><form id="gis-import-form" class="stack-form"><label for="gis-file">Файл GeoJSON / KML</label><input id="gis-file" type="file" accept=".geojson,.json,.kml,application/geo+json,application/vnd.google-earth.kml+xml" required><button id="import-submit" class="button primary">Перевірити та додати шар</button></form><p id="import-status" role="status"></p></dialog>
   <dialog id="gis-export-dialog" aria-labelledby="gis-export-title"><div class="dialog-header"><h2 id="gis-export-title">Експорт ГІС-шарів</h2><button class="close-dialog icon-button" aria-label="Закрити">×</button></div><form id="gis-export-form" class="stack-form"><label>Формат<select id="gis-format"><option value="geojson">GeoJSON</option><option value="kml">KML (Google Earth)</option></select></label><label><input type="checkbox" id="export-events" checked>Події поточної вибірки</label><label><input type="checkbox" id="export-polygon" checked>Полігон відбору</label><label><input type="checkbox" id="export-route" checked>Поточна лінія вимірювання</label><label><input type="checkbox" id="export-buffers" checked>Буферні зони</label><label><input type="checkbox" id="export-imports">Імпортований шар</label><button id="export-submit" class="button primary">Завантажити файл</button></form><p id="export-status" role="status"></p></dialog>
+<dialog id="scene" aria-label="3D Аналітика">
+  <header><strong>3D Аналітика</strong>
+    <select id="places" aria-label="Перейти до місця">
+      <option value="">Центр 2D-карти</option>
+      <option value="30.5234,50.4501,16">Київ · Майдан</option>
+      <option value="24.0316,49.8419,16">Львів · площа Ринок</option>
+      <option value="29.204,49.723,15">Ружин · центр</option>
+      <option value="24.4998,48.1602,12">Карпати · Говерла</option>
+    </select>
+    <button id="back-map" class="close-dialog">← До 2D</button>
+  </header>
+  <div id="viewport"><div id="world"></div>
+    <output id="scene-status" role="status"></output>
+    <div id="compare-images" hidden>
+      <img alt="Раніше"><img alt="Пізніше">
+      <input type="range" min="0" max="100" value="50" aria-label="Межа порівняння">
+    </div>
+  </div>
+  <footer>
+    <div class="scene-tools">
+      <button id="detail">До будинків</button>
+      <button id="orbit" aria-pressed="false">Обліт 360°</button>
+      <button id="relief" aria-pressed="true">Рельєф</button>
+      <button id="blocks" aria-pressed="true">Будівлі</button>
+      <button id="photos">Порівняти 2 знімки</button>
+      <input hidden type="file" multiple id="pair" accept="image/png,image/jpeg,image/webp">
+      <button id="record">Запис відео</button>
+      <button id="shot">Зберегти PNG</button>
+    </div>
+    <p id="scene-help">Поворот і нахил — права кнопка миші або два пальці. Будівлі видно від масштабу 14. Висоти приблизні.</p>
+    <small>© OpenFreeMap · OpenMapTiles · © OpenStreetMap contributors · Висоти © Mapzen Terrain Tiles</small>
+  </footer>
+</dialog>
 </body>
 </html>

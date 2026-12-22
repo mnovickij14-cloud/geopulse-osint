@@ -546,7 +546,7 @@ $("#token-form").addEventListener("submit", e => {
   $("#settings-dialog").close(); toast("Токен застосовано для поточної вкладки.");
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { stopPolygonDrawing(); toggleRuler(false); toggleBuffer(false); }
+  if (e.key === "Escape" && !$("#scene").open) { stopPolygonDrawing(); toggleRuler(false); toggleBuffer(false); }
   if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !$$("dialog").some(d => d.open)) { e.preventDefault(); $("#search").focus(); }
 });
 function updateClock() { $("#clock").textContent = `${new Date().toLocaleTimeString("uk-UA", {timeZone: "UTC"})} UTC`; }

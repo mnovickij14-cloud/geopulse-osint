@@ -1,0 +1,22 @@
+.map-toolbar #open-scene{width:auto;padding:0 9px;font:600 12px sans-serif;color:var(--mint);border-color:#669255}
+#scene{margin:auto;width:96vw;height:94dvh;max-height:96dvh;padding:0;overflow:hidden;background:#101b18}
+#scene[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#scene header,.scene-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#scene header,#scene footer{padding:12px 16px}
+#scene strong{color:var(--mint);margin-right:10px}
+#scene button,#scene select{border:1px solid #466052;background:#203029;color:#eef9e9;font:500 13px sans-serif;padding:9px;border-radius:6px;cursor:pointer}
+#scene button:hover,#scene button[aria-pressed=true]{background:#bded98;color:#13201b}
+#scene button:disabled{opacity:.45;cursor:default}
+#back-map{margin-left:auto}
+#viewport{position:relative;overflow:hidden;background:#182622}
+#world,#compare-images,#compare-images img{position:absolute;inset:0;width:100%;height:100%}
+#scene-status:not(:empty){position:absolute;top:10px;left:10px;right:54px;width:fit-content;max-width:75%;background:#101b18ed;padding:9px;border-radius:6px;font-size:13px;pointer-events:none}
+#scene p,#scene small{font-size:12px;line-height:1.4;color:#b8cbbc;margin:8px 0 0}
+#scene small{font-size:10px}
+#compare-images{background:#111}
+#compare-images img{object-fit:contain}
+#compare-images input{position:absolute;bottom:10px;width:96%;left:2%;accent-color:#b9f68d}
+#compare-images:after{content:"";position:absolute;left:var(--split);height:calc(100% - 32px);border-left:2px solid white;pointer-events:none}
+#scene.comparing .scene-tools button:not(#photos){display:none}
+@media(max-width:800px){#open-scene span,.map-topbar .map-country{display:none}#scene{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border:0}#scene header,#scene footer{padding:7px}#scene strong{display:none}.scene-tools{gap:4px}}
+@media(max-width:490px){.map-topbar .map-title{display:none}.map-topbar .map-toolbar{width:100%;justify-content:space-between}#open-scene span{display:inline}}
